@@ -209,6 +209,14 @@ function newSessionId(): string {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
 }
 
+/** Tambahkan tanda sesi ke payload tulisan (divalidasi security rules). */
+function withSes<T extends object>(data: T): T & { _ses: string } {
+  if (!activeSession) {
+    throw new ClientLedgerError('Sesi berakhir. Masukkan PIN lagi.');
+  }
+  return { ...data, _ses: activeSession.sessionId };
+}
+
 function assertInt(value: number, label: string): void {
   if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
     throw new ClientLedgerError(`${label} tidak valid.`);
@@ -309,7 +317,7 @@ export async function saveAppUser(
   user: AppUserRecord
 ): Promise<void> {
   assertOwner(actor);
-  await setDoc(doc(getFs(), 'users', user.id), user);
+  await setDoc(doc(getFs(), 'users', user.id), withSes(user));
 }
 
 // ---------- Katalog ----------
@@ -326,7 +334,7 @@ export async function saveCategory(
   category: CategoryRecord
 ): Promise<void> {
   assertOwner(actor);
-  await setDoc(doc(getFs(), 'categories', category.id), category);
+  await setDoc(doc(getFs(), 'categories', category.id), withSes(category));
 }
 
 export async function listMenuItems(): Promise<MenuItemRecord[]> {
@@ -342,7 +350,7 @@ export async function saveMenuItem(
 ): Promise<void> {
   assertOwner(actor);
   assertInt(item.salePrice, 'Harga jual');
-  await setDoc(doc(getFs(), 'menu_items', item.id), item);
+  await setDoc(doc(getFs(), 'menu_items', item.id), withSes(item));
 }
 
 // ---------- Buku harian ----------
@@ -355,7 +363,7 @@ export async function listDailyBooks(): Promise<DailyBookRecord[]> {
 }
 
 export async function saveDailyBook(book: DailyBookRecord): Promise<void> {
-  await setDoc(doc(getFs(), 'daily_books', book.id), book);
+  await setDoc(doc(getFs(), 'daily_books', book.id), withSes(book));
 }
 
 export async function openDailyBook(
@@ -404,7 +412,7 @@ export async function openDailyBook(
       netIncomeAmount: 0,
       closingNotes: null,
     };
-    tx.set(doc(getFs(), 'daily_books', book.id), book);
+    tx.set(doc(getFs(), 'daily_books', book.id), withSes(book));
     return book;
   });
 }
@@ -552,11 +560,11 @@ export async function recordTransaction(
     const counterRef = doc(getFs(), 'system_meta', `invoice_${book.id}`);
     const counterDoc = await tx.get(counterRef);
     const seq = (counterDoc.exists() ? (counterDoc.data()!.seq as number) : 0) + 1;
-    tx.set(counterRef, { seq });
+    tx.set(counterRef, withSes({ seq }));
     const invoiceNumber = formatInvoiceNumber(book.bookDate, seq);
-    tx.set(doc(getFs(), 'transactions', txId), { ...record, invoiceNumber });
+    tx.set(doc(getFs(), 'transactions', txId), withSes({ ...record, invoiceNumber }));
     for (const item of items) {
-      tx.set(doc(getFs(), 'transaction_items', item.id), item);
+      tx.set(doc(getFs(), 'transaction_items', item.id), withSes(item));
     }
     return invoiceNumber;
   });
@@ -597,13 +605,16 @@ export async function cancelTransaction(
     );
   }
 
-  await setDoc(trxRef, {
-    ...trx,
-    status: 'cancelled',
-    cancelledAtMs: Date.now(),
-    cancelledByUserId: actor.userId,
-    cancelReason: reason,
-  });
+  await setDoc(
+    trxRef,
+    withSes({
+      ...trx,
+      status: 'cancelled',
+      cancelledAtMs: Date.now(),
+      cancelledByUserId: actor.userId,
+      cancelReason: reason,
+    })
+  );
   await recalculateBook(book);
   await writeAuditLog(
     actor,
@@ -653,7 +664,7 @@ export async function recordCashMovement(
     createdByName: actor.name,
     createdAtMs: Date.now(),
   };
-  await setDoc(doc(getFs(), 'cash_movements', movement.id), movement);
+  await setDoc(doc(getFs(), 'cash_movements', movement.id), withSes(movement));
   await recalculateBook(book);
   await writeAuditLog(
     actor,
@@ -839,7 +850,7 @@ export async function saveStoreSettings(
     updatedAtMs: Date.now(),
     updatedByUserId: actor.userId,
   };
-  await setDoc(doc(getFs(), 'store_settings', 'default'), next);
+  await setDoc(doc(getFs(), 'store_settings', 'default'), withSes(next));
   await writeAuditLog(actor, 'UPDATE_STORE_QRIS', 'StoreSettings', 'default', before, next);
   return next;
 }
@@ -863,7 +874,7 @@ export async function writeAuditLog(
     afterData: afterData ? JSON.stringify(afterData) : null,
     createdAtMs: Date.now(),
   };
-  await setDoc(doc(getFs(), 'audit_logs', entry.id), entry);
+  await setDoc(doc(getFs(), 'audit_logs', entry.id), withSes(entry));
 }
 
 export async function listAuditLogs(): Promise<AuditLogRecord[]> {

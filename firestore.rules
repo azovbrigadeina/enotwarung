@@ -1,28 +1,29 @@
 rules_version = '2';
 
 // Security rules Warung Mak Enot — Spark plan, akses langsung dari browser.
-// Sesi login client-side (PIN) ditandai via dokumen sesi berumur pendek:
-// browser menulis doc 'sessions/{sessionId}' (8 char acak + expiry 15 menit),
-// rules memvalidasi keberadaan & expiry sebelum mengizinkan tulisan.
+// Sesi login client-side: setelah PIN benar, app membuat dokumen
+// sessions/{sessionId} (TTL 15 menit, di-refresh otomatis).
+// Setiap dokumen yang ditulis app wajib membawa field '_ses' berisi
+// sessionId; rules memvalidasi dokumen sesi itu masih aktif.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function sessionValid() {
-      return request.auth == null
-        && exists(/databases/$(database)/documents/sessions/$(request.sessionId));
-    }
-
-    function sessionDoc() {
-      return get(/databases/$(database)/documents/sessions/$(request.sessionId)).data;
+    function sesId() {
+      return request.resource.data.get('_ses', '');
     }
 
     function sessionActive() {
-      return sessionValid()
-        && sessionDoc().expiresAtMs > request.time.toMillis();
+      return request.auth == null
+        && sesId() is string
+        && sesId().size() >= 10
+        && exists(/databases/$(database)/documents/sessions/$(sesId()))
+        && get(/databases/$(database)/documents/sessions/$(sesId())).data.expiresAtMs
+             > request.time.toMillis();
     }
 
     function isOwnerSession() {
-      return sessionActive() && sessionDoc().role == 'owner';
+      return sessionActive()
+        && get(/databases/$(database)/documents/sessions/$(sesId())).data.role == 'owner';
     }
 
     function isMoneyOk(value) {
@@ -32,20 +33,27 @@ service cloud.firestore {
     // ---- Katalog: baca publik, tulis owner-only ----
     match /categories/{catId} {
       allow read: if true;
-      allow create, update, delete: if isOwnerSession();
+      allow create, update: if isOwnerSession();
+      allow delete: if isOwnerSession();
     }
     match /menu_items/{itemId} {
       allow read: if true;
-      allow create, update, delete: if isOwnerSession()
+      allow create, update: if isOwnerSession()
         && request.resource.data.salePrice is int
         && request.resource.data.salePrice > 0;
       allow delete: if false; // menu tidak dihapus, cukup dinonaktifkan
     }
 
-    // ---- Pengguna: tulis owner-only; PIN hash tidak boleh dibaca publik ----
+    // ---- Pengguna: tulis owner-only ----
     match /users/{userId} {
-      allow read: if true; // dibatasi: hanya id, name, role, isActive yang boleh terbaca? (Firestore tidak bisa partial)
+      allow read: if true;
       allow create, update, delete: if isOwnerSession();
+    }
+
+    // ---- Sesi login (umur pendek) ----
+    match /sessions/{sessionId} {
+      allow read: if true;
+      allow create, update, delete: if true; // app mengelola expiry sendiri
     }
 
     // ---- Buku harian ----
@@ -66,8 +74,7 @@ service cloud.firestore {
         && isMoneyOk(request.resource.data.paidAmount)
         && isMoneyOk(request.resource.data.changeAmount)
         && request.resource.data.status == 'paid';
-      // Pembatalan = update status saja (dilakukan lewat update penuh dari app owner)
-      allow update: if isOwnerSession();
+      allow update: if isOwnerSession(); // pembatalan oleh owner
       allow delete: if false;
     }
     match /transaction_items/{itemId} {
@@ -76,13 +83,13 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // ---- Kas ----
+    // ---- Kas: append-only ----
     match /cash_movements/{moveId} {
       allow read: if true;
       allow create: if sessionActive()
         && isMoneyOk(request.resource.data.amount)
         && request.resource.data.amount > 0;
-      allow update, delete: if false; // kas immutabel - koreksi via movement baru
+      allow update, delete: if false;
     }
 
     // ---- Audit log: append-only ----
@@ -98,14 +105,7 @@ service cloud.firestore {
       allow write: if isOwnerSession();
     }
 
-    // ---- Sesi login (umur pendek) ----
-    match /sessions/{sessionId} {
-      allow read: if true;
-      allow create, update: if true; // app mengelola expiry sendiri
-      allow delete: if true;
-    }
-
-    // ---- Counter invoice (transaksi atomik) ----
+    // ---- Counter invoice & meta ----
     match /system_meta/{docId} {
       allow read: if true;
       allow write: if sessionActive();
