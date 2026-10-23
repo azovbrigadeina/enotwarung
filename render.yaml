@@ -1,0 +1,22 @@
+# Render Blueprint - Warung Mak Enot POS
+# Deploy gratis (Spark plan Firestore): Render free tier, tanpa kartu kredit.
+# Cara pakai: push repo ini ke GitHub, lalu di dashboard.render.com
+# -> New + -> Blueprint -> pilih repo ini.
+services:
+  - type: web
+    name: warung-enot
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/warung
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FIREBASE_PROJECT_ID
+        value: enot-warung
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false  # diisi manual di dashboard (JSON service account satu baris)

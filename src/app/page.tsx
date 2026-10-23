@@ -1,0 +1,3637 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  IdleTimeoutProvider,
+  useIdleTimeout,
+} from '@/components/IdleTimeoutProvider';
+
+interface SessionUser {
+  userId: string;
+  name: string;
+  role: 'owner' | 'cashier';
+}
+
+interface PublicUserSummary {
+  id: string;
+  name: string;
+  role: 'owner' | 'cashier';
+  email: string | null;
+  hasPin: boolean;
+  isActive: boolean;
+}
+
+interface StoreSettings {
+  storeName: string;
+  qrisMerchantName: string;
+  qrisNmid: string;
+  qrisImageUrl: string | null;
+  updatedAt: string | null;
+}
+
+interface CulinaryIconPreset {
+  emoji: string;
+  label: string;
+  bgStart: string;
+  bgEnd: string;
+  accent: string;
+}
+
+interface CategoryItem {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+interface MenuItem {
+  id: string;
+  categoryId: string;
+  categoryName: string;
+  name: string;
+  imageUrl: string | null;
+  salePrice: number;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+interface DailyBook {
+  id: string;
+  bookDate: string;
+  status: 'open' | 'closed';
+  openingCashAmount: number;
+  expectedCashAmount: number;
+  actualCashCounted: number | null;
+  cashDifference: number | null;
+  expectedQrisAmount: number;
+  actualQrisCounted: number | null;
+  qrisDifference: number | null;
+  totalSalesAmount: number;
+  totalExpenseAmount: number;
+  netIncomeAmount: number;
+  closingNotes: string | null;
+}
+
+interface TransactionItem {
+  id: string;
+  menuItemId: string;
+  categoryNameSnapshot: string;
+  itemNameSnapshot: string;
+  unitPriceSnapshot: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+interface TransactionRecord {
+  id: string;
+  dailyBookId: string;
+  invoiceNumber: string;
+  status: 'paid' | 'cancelled';
+  paymentMethod: 'cash' | 'qris';
+  totalAmount: number;
+  paidAmount: number;
+  changeAmount: number;
+  notes: string | null;
+  createdAt: string;
+  cancelReason: string | null;
+  items: TransactionItem[];
+}
+
+interface CashMovementRecord {
+  id: string;
+  dailyBookId: string;
+  type: 'cash_in' | 'cash_out';
+  source: 'cash_drawer' | 'qris_bank';
+  category: 'belanja_bahan' | 'operasional' | 'modal_tambahan' | 'lainnya';
+  amount: number;
+  notes: string;
+  createdAt: string;
+}
+
+interface MenuSalesRow {
+  menuItemId: string;
+  itemName: string;
+  categoryName: string;
+  quantitySold: number;
+  totalRevenue: number;
+}
+
+interface AuditLogEntry {
+  id: string;
+  actorUserId: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  beforeData: string | null;
+  afterData: string | null;
+  createdAt: string;
+}
+
+interface CartEntry {
+  menuItemId: string;
+  name: string;
+  categoryName: string;
+  unitPrice: number;
+  imageUrl: string | null;
+  quantity: number;
+}
+
+type ActiveTabKey =
+  | 'owner'
+  | 'menu_mgmt'
+  | 'settings_users'
+  | 'pos'
+  | 'today_tx'
+  | 'cash'
+  | 'closing';
+
+const DRAFT_CART_STORAGE_KEY = 'warung_mak_enot_draft_cart_v1';
+
+function formatRupiah(amount: number): string {
+  const sign = amount < 0 ? '- ' : '';
+  return `${sign}Rp ${Math.abs(amount).toLocaleString('id-ID')}`;
+}
+
+function formatTimer(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatTimeShort(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+async function compressImageFileToDataUri(
+  file: File,
+  maxWidth = 640,
+  maxHeight = 640
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const resultStr = String(reader.result ?? '');
+      if (typeof Image === 'undefined') {
+        resolve(resultStr);
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve(resultStr);
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let { width, height } = img;
+        if (width > maxWidth || height > maxHeight) {
+          const ratio = Math.min(maxWidth / width, maxHeight / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(resultStr);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = resultStr;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function setupDialogLightDismissFallback(dialog: HTMLDialogElement | null) {
+  if (!dialog) return;
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const handler = (event: MouseEvent) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const isDialogContent =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (isDialogContent) return;
+      dialog.close();
+    };
+    dialog.addEventListener('click', handler);
+    return () => dialog.removeEventListener('click', handler);
+  }
+}
+
+function HeaderSessionBar({
+  user,
+  storeName,
+  currentBook,
+  onLogoutClick,
+}: {
+  user: SessionUser;
+  storeName: string;
+  currentBook: DailyBook | null;
+  onLogoutClick: () => void;
+}) {
+  const { remainingSeconds, lockNow } = useIdleTimeout();
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-[#FFFFFF]/95 backdrop-blur">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
+        {/* Left: Compact Brand + Status in a single compact block */}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EA580C] text-base text-white shadow-sm">
+            🍲
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h1 className="truncate text-sm font-extrabold tracking-tight text-[#0F172A] sm:text-base">
+                {storeName}
+              </h1>
+              {currentBook && (
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                    currentBook.status === 'open'
+                      ? 'bg-emerald-50 text-[#16A34A]'
+                      : 'bg-slate-100 text-[#475569]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      currentBook.status === 'open'
+                        ? 'bg-[#16A34A]'
+                        : 'bg-[#475569]'
+                    }`}
+                  />
+                  {currentBook.status === 'open' ? 'Aktif' : 'Tutup'}
+                </span>
+              )}
+            </div>
+            <p className="truncate text-[10px] font-medium leading-tight text-[#475569]">
+              <span
+                className={`font-bold ${
+                  user.role === 'owner' ? 'text-[#EA580C]' : 'text-[#2563EB]'
+                }`}
+              >
+                {user.role === 'owner' ? 'Owner' : 'Kasir'}
+              </span>{' '}
+              • {user.name}
+              {currentBook ? ` • ${currentBook.bookDate}` : ''}
+            </p>
+          </div>
+        </div>
+
+        {/* Right: Compact Timer + Lock + Logout */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <div
+            className="tabular-nums flex h-8 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-[11px] font-semibold text-[#475569]"
+            title="Waktu tersisa sebelum layar dikunci otomatis (Auto-Logout)"
+          >
+            <span className="text-[10px]">🔒</span>
+            <span
+              className={`font-extrabold ${
+                remainingSeconds <= 30 ? 'text-[#DC2626]' : 'text-[#0F172A]'
+              }`}
+            >
+              {formatTimer(remainingSeconds)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              lockNow(
+                'Sesi dikunci otomatis demi keamanan. Masukkan PIN untuk melanjutkan.'
+              )
+            }
+            className="flex h-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-bold text-[#0F172A] active:scale-95 hover:bg-slate-100"
+          >
+            Kunci
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogoutClick}
+            className="flex h-8 items-center justify-center rounded-lg bg-[#DC2626] px-2.5 text-[11px] font-bold text-white active:scale-95 hover:bg-red-700"
+          >
+            Keluar
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+export default function WarungMakEnotPage() {
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number>(3);
+
+  // Login screen state (NO hardcoded credentials or demo hints)
+  const [loginMode, setLoginMode] = useState<'pin' | 'email'>('pin');
+  const [pinInput, setPinInput] = useState<string>('');
+  const [emailInput, setEmailInput] = useState<string>('');
+  const [passwordInput, setPasswordInput] = useState<string>('');
+  const [authBanner, setAuthBanner] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  // App data state
+  const [activeTab, setActiveTab] = useState<ActiveTabKey>('pos');
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>({
+    storeName: 'Warung Mak Enot',
+    qrisMerchantName: 'WARUNG MAK ENOT',
+    qrisNmid: '',
+    qrisImageUrl: null,
+    updatedAt: null,
+  });
+  const [iconPresets, setIconPresets] = useState<CulinaryIconPreset[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [activeMenu, setActiveMenu] = useState<MenuItem[]>([]);
+  const [allMenu, setAllMenu] = useState<MenuItem[]>([]);
+  const [usersList, setUsersList] = useState<PublicUserSummary[]>([]);
+  const [currentBook, setCurrentBook] = useState<DailyBook | null>(null);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [cashMovements, setCashMovements] = useState<CashMovementRecord[]>([]);
+  const [menuSalesReport, setMenuSalesReport] = useState<MenuSalesRow[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+
+  // POS state
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [cart, setCart] = useState<CartEntry[]>([]);
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qris'>('cash');
+  const [paidAmountInput, setPaidAmountInput] = useState<string>('');
+  const [posNotice, setPosNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<TransactionRecord | null>(
+    null
+  );
+
+  // Open Book state
+  const [newBookDate, setNewBookDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [openingCashInput, setOpeningCashInput] = useState<string>('');
+
+  // Cash Movement state
+  const [movementType, setMovementType] = useState<'cash_out' | 'cash_in'>(
+    'cash_out'
+  );
+  const [movementSource, setMovementSource] = useState<
+    'cash_drawer' | 'qris_bank'
+  >('cash_drawer');
+  const [movementCategory, setMovementCategory] = useState<
+    'belanja_bahan' | 'operasional' | 'modal_tambahan' | 'lainnya'
+  >('belanja_bahan');
+  const [movementAmount, setMovementAmount] = useState<string>('');
+  const [movementNotes, setMovementNotes] = useState<string>('');
+  const [cashFeedback, setCashFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Closing Book state
+  const [actualCashInput, setActualCashInput] = useState<string>('');
+  const [actualQrisInput, setActualQrisInput] = useState<string>('');
+  const [closingNotesInput, setClosingNotesInput] = useState<string>('');
+  const [reopenReasonInput, setReopenReasonInput] = useState<string>('');
+  const [closingFeedback, setClosingFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Owner Editable Menu & Category Management state
+  const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
+  const [menuFormName, setMenuFormName] = useState<string>('');
+  const [menuFormCategoryId, setMenuFormCategoryId] = useState<string>('');
+  const [menuFormPrice, setMenuFormPrice] = useState<string>('');
+  const [menuFormImageMode, setMenuFormImageMode] = useState<'preset' | 'upload'>('preset');
+  const [menuFormPresetEmoji, setMenuFormPresetEmoji] = useState<string>('🍲');
+  const [menuFormUploadedDataUri, setMenuFormUploadedDataUri] = useState<string | null>(null);
+  const [newCategoryName, setNewCategoryName] = useState<string>('');
+  const [menuFeedback, setMenuFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Owner Store QRIS Upload & Role User Management state
+  const [qrisMerchantInput, setQrisMerchantInput] = useState<string>('WARUNG MAK ENOT');
+  const [qrisNmidInput, setQrisNmidInput] = useState<string>('');
+  const [qrisPreviewDataUri, setQrisPreviewDataUri] = useState<string | null>(null);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [userFormName, setUserFormName] = useState<string>('');
+  const [userFormRole, setUserFormRole] = useState<'cashier' | 'owner'>('cashier');
+  const [userFormPin, setUserFormPin] = useState<string>('');
+  const [userFormEmail, setUserFormEmail] = useState<string>('');
+  const [userFormPassword, setUserFormPassword] = useState<string>('');
+  const [settingsFeedback, setSettingsFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Owner Dashboard feedback & Cancel Transaction state
+  const [ownerFeedback, setOwnerFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [cancelTargetTx, setCancelTargetTx] =
+    useState<TransactionRecord | null>(null);
+  const [cancelReasonInput, setCancelReasonInput] = useState<string>('');
+
+  // Native <dialog> refs & session lifecycle refs
+  const closeBookDialogRef = useRef<HTMLDialogElement | null>(null);
+  const cancelTxDialogRef = useRef<HTMLDialogElement | null>(null);
+  const qrisCustomerDialogRef = useRef<HTMLDialogElement | null>(null);
+  const checkoutPanelRef = useRef<HTMLElement | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const isLoggingOutRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
+  useEffect(() => {
+    const cleanupClose = setupDialogLightDismissFallback(
+      closeBookDialogRef.current
+    );
+    const cleanupCancel = setupDialogLightDismissFallback(
+      cancelTxDialogRef.current
+    );
+    const cleanupQris = setupDialogLightDismissFallback(
+      qrisCustomerDialogRef.current
+    );
+    return () => {
+      cleanupClose?.();
+      cleanupCancel?.();
+      cleanupQris?.();
+    };
+  }, [user]);
+
+  useEffect(() => {
+    const syncAria = (target: EventTarget | null) => {
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        if (!target.checkValidity()) {
+          target.setAttribute('aria-invalid', 'true');
+          target.classList.add('user-invalid-fallback');
+        } else {
+          target.removeAttribute('aria-invalid');
+          target.classList.remove('user-invalid-fallback');
+        }
+      }
+    };
+    const onBlur = (e: Event) => syncAria(e.target);
+    const onInput = (e: Event) => {
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.hasAttribute('aria-invalid')
+      ) {
+        syncAria(e.target);
+      }
+    };
+    document.addEventListener('blur', onBlur, true);
+    document.addEventListener('input', onInput, true);
+    return () => {
+      document.removeEventListener('blur', onBlur, true);
+      document.removeEventListener('input', onInput, true);
+    };
+  }, []);
+
+  const fetchWarungState = useCallback(
+    async (activeToken?: string | null, applyDefaultTabForRole = false) => {
+      const tok = activeToken !== undefined ? activeToken : tokenRef.current;
+      const headers: Record<string, string> = {};
+      if (tok) {
+        headers.authorization = `Bearer ${tok}`;
+      }
+      const res = await fetch('/api/warung', { headers, cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok) {
+        if (isLoggingOutRef.current && !activeToken) {
+          return;
+        }
+        if (data.user) {
+          setUser(data.user);
+          if (applyDefaultTabForRole) {
+            // Owner's main menu is Dashboard Owner; Cashier's main menu is POS
+            setActiveTab(data.user.role === 'owner' ? 'owner' : 'pos');
+          }
+        }
+        if (data.idleTimeoutMinutes) {
+          setIdleTimeoutMinutes(data.idleTimeoutMinutes);
+        }
+        if (data.storeSettings) {
+          setStoreSettings(data.storeSettings);
+          setQrisMerchantInput(data.storeSettings.qrisMerchantName ?? 'WARUNG MAK ENOT');
+          setQrisNmidInput(data.storeSettings.qrisNmid ?? '');
+          setQrisPreviewDataUri(data.storeSettings.qrisImageUrl ?? null);
+        }
+        setIconPresets(data.iconPresets ?? []);
+        setCategories(data.categories ?? []);
+        setActiveMenu(data.activeMenu ?? []);
+        setAllMenu(data.allMenu ?? []);
+        setUsersList(data.users ?? []);
+        setCurrentBook(data.currentBook ?? null);
+        setTransactions(data.transactions ?? []);
+        setCashMovements(data.cashMovements ?? []);
+        setMenuSalesReport(data.menuSalesReport ?? []);
+        setAuditLogs(data.auditLogs ?? []);
+        if (data.currentBook) {
+          setActualCashInput(String(data.currentBook.expectedCashAmount));
+          setActualQrisInput(String(data.currentBook.expectedQrisAmount));
+        }
+        if (data.categories?.length) {
+          setMenuFormCategoryId((prev) => prev || data.categories[0].id);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    fetchWarungState(undefined, true);
+  }, [fetchWarungState]);
+
+  const preserveDraftCartToSessionStorage = useCallback(() => {
+    try {
+      if (cart.length > 0) {
+        window.sessionStorage.setItem(
+          DRAFT_CART_STORAGE_KEY,
+          JSON.stringify(cart)
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [cart]);
+
+  const restoreDraftCartFromSessionStorage = useCallback(() => {
+    try {
+      const saved = window.sessionStorage.getItem(DRAFT_CART_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setCart(parsed);
+          window.sessionStorage.removeItem(DRAFT_CART_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleIdleLock = useCallback(async (reason: string) => {
+    isLoggingOutRef.current = true;
+    tokenRef.current = null;
+    setUser(null);
+    setToken(null);
+    setPinInput('');
+    setPasswordInput('');
+    setAuthBanner(reason);
+    setAuthError(null);
+    await fetch('/api/warung', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch(() => {});
+  }, []);
+
+  const postAction = async (payload: Record<string, unknown>) => {
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+    };
+    if (token) {
+      headers.authorization = `Bearer ${token}`;
+    }
+    const res = await fetch('/api/warung', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Terjadi kesalahan.');
+    }
+    return data;
+  };
+
+  const handlePinLogin = async (pinToSubmit?: string) => {
+    const candidatePin = pinToSubmit ?? pinInput;
+    if (candidatePin.length < 4) {
+      setAuthError('PIN harus berupa 4 sampai 6 angka.');
+      return;
+    }
+    setIsLoading(true);
+    setAuthError(null);
+    try {
+      const data = await postAction({ action: 'loginPin', pin: candidatePin });
+      isLoggingOutRef.current = false;
+      tokenRef.current = data.token;
+      setToken(data.token);
+      setUser(data.user);
+      setActiveTab(data.user.role === 'owner' ? 'owner' : 'pos');
+      setPinInput('');
+      setAuthBanner(null);
+      restoreDraftCartFromSessionStorage();
+      await fetchWarungState(data.token, false);
+    } catch (err) {
+      setPinInput('');
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'PIN tidak dikenali. Silakan coba lagi.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleEmailLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setAuthError(null);
+    try {
+      const data = await postAction({
+        action: 'loginEmail',
+        email: emailInput,
+        password: passwordInput,
+      });
+      isLoggingOutRef.current = false;
+      tokenRef.current = data.token;
+      setToken(data.token);
+      setUser(data.user);
+      setActiveTab(data.user.role === 'owner' ? 'owner' : 'pos');
+      setPasswordInput('');
+      setAuthBanner(null);
+      restoreDraftCartFromSessionStorage();
+      await fetchWarungState(data.token, false);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Email atau password tidak sesuai.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // POS Computed Values
+  const filteredMenu = useMemo(() => {
+    if (selectedCategoryId === 'ALL') return activeMenu;
+    return activeMenu.filter((m) => m.categoryId === selectedCategoryId);
+  }, [activeMenu, selectedCategoryId]);
+
+  const cartTotal = useMemo(
+    () => cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0),
+    [cart]
+  );
+
+  const cartItemCount = useMemo(
+    () => cart.reduce((acc, item) => acc + item.quantity, 0),
+    [cart]
+  );
+
+  const effectivePaidAmount = useMemo(() => {
+    if (paymentMethod === 'qris') return cartTotal;
+    const parsed = Number(paidAmountInput.replace(/\D/g, ''));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }, [paymentMethod, paidAmountInput, cartTotal]);
+
+  const computedChange = useMemo(() => {
+    if (paymentMethod === 'qris') return 0;
+    return effectivePaidAmount - cartTotal;
+  }, [paymentMethod, effectivePaidAmount, cartTotal]);
+
+  const addMenuToCart = (item: MenuItem) => {
+    setPosNotice(null);
+    setCart((prev) => {
+      const existing = prev.find((c) => c.menuItemId === item.id);
+      let next: CartEntry[];
+      if (existing) {
+        next = prev.map((c) =>
+          c.menuItemId === item.id ? { ...c, quantity: c.quantity + 1 } : c
+        );
+      } else {
+        next = [
+          ...prev,
+          {
+            menuItemId: item.id,
+            name: item.name,
+            categoryName: item.categoryName,
+            unitPrice: item.salePrice,
+            imageUrl: item.imageUrl,
+            quantity: 1,
+          },
+        ];
+      }
+      const nextTotal = next.reduce(
+        (acc, c) => acc + c.unitPrice * c.quantity,
+        0
+      );
+      if (!paidAmountInput || Number(paidAmountInput) < nextTotal) {
+        setPaidAmountInput(String(nextTotal));
+      }
+      return next;
+    });
+  };
+
+  const adjustCartQuantity = (menuItemId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((c) =>
+          c.menuItemId === menuItemId
+            ? { ...c, quantity: c.quantity + delta }
+            : c
+        )
+        .filter((c) => c.quantity > 0)
+    );
+  };
+
+  const handleCheckout = async () => {
+    if (!currentBook) return;
+    if (cart.length === 0) {
+      setPosNotice({
+        type: 'error',
+        text: 'Ketuk gambar menu di samping untuk mulai menghitung pesanan.',
+      });
+      return;
+    }
+    if (paymentMethod === 'cash' && effectivePaidAmount < cartTotal) {
+      setPosNotice({
+        type: 'error',
+        text: 'Uang diterima kurang dari Total Bayar.',
+      });
+      return;
+    }
+
+    setIsLoading(true);
+    setPosNotice(null);
+    try {
+      const data = await postAction({
+        action: 'checkout',
+        bookId: currentBook.id,
+        paymentMethod,
+        paidAmount:
+          paymentMethod === 'qris' ? cartTotal : effectivePaidAmount,
+        items: cart.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+        })),
+      });
+      setLastReceipt(data.transaction);
+      setCart([]);
+      setPaidAmountInput('');
+      qrisCustomerDialogRef.current?.close();
+      window.sessionStorage.removeItem(DRAFT_CART_STORAGE_KEY);
+      setPosNotice({
+        type: 'success',
+        text: `Transaksi ${data.transaction.invoiceNumber} berhasil disimpan! Kembalian: ${formatRupiah(data.transaction.changeAmount)}`,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setPosNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan transaksi.',
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRecordCashMovement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentBook) return;
+    setCashFeedback(null);
+    try {
+      await postAction({
+        action: 'recordCashMovement',
+        bookId: currentBook.id,
+        type: movementType,
+        source: movementSource,
+        category: movementCategory,
+        amount: Number(movementAmount),
+        notes: movementNotes,
+      });
+      setMovementAmount('');
+      setMovementNotes('');
+      setCashFeedback({
+        type: 'success',
+        text: 'Catatan kas berhasil disimpan dan memperbarui saldo laci.',
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setCashFeedback({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : 'Gagal menyimpan catatan kas.',
+      });
+    }
+  };
+
+  // Closing Book Live Audit Calculations
+  const parsedActualCash = Number(actualCashInput || 0);
+  const parsedActualQris = Number(actualQrisInput || 0);
+  const liveCashDiff = currentBook
+    ? parsedActualCash - currentBook.expectedCashAmount
+    : 0;
+  const liveQrisDiff = currentBook
+    ? parsedActualQris - currentBook.expectedQrisAmount
+    : 0;
+  const hasLiveDiscrepancy = liveCashDiff !== 0 || liveQrisDiff !== 0;
+
+  const handleConfirmCloseBook = async () => {
+    if (!currentBook) return;
+    setClosingFeedback(null);
+    try {
+      await postAction({
+        action: 'closeBook',
+        bookId: currentBook.id,
+        actualCashCounted: parsedActualCash,
+        actualQrisCounted: parsedActualQris,
+        closingNotes: closingNotesInput,
+      });
+      closeBookDialogRef.current?.close();
+      setClosingFeedback({
+        type: 'success',
+        text: `Buku harian ${currentBook.bookDate} resmi ditutup dan dikunci.`,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      closeBookDialogRef.current?.close();
+      setClosingFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menutup buku harian.',
+      });
+    }
+  };
+
+  const handleOpenNewBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setClosingFeedback(null);
+    try {
+      await postAction({
+        action: 'openBook',
+        bookDate: newBookDate,
+        openingCashAmount: Number(openingCashInput || 0),
+      });
+      setOpeningCashInput('');
+      setClosingFeedback({
+        type: 'success',
+        text: `Buku harian tanggal ${newBookDate} berhasil dibuka.`,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setClosingFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal membuka buku baru.',
+      });
+    }
+  };
+
+  const handleReopenBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentBook) return;
+    setClosingFeedback(null);
+    try {
+      await postAction({
+        action: 'reopenBook',
+        bookId: currentBook.id,
+        reason: reopenReasonInput,
+      });
+      setReopenReasonInput('');
+      setClosingFeedback({
+        type: 'success',
+        text: 'Kunci buku harian berhasil dibuka kembali oleh Owner.',
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setClosingFeedback({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : 'Gagal membuka kembali buku.',
+      });
+    }
+  };
+
+  // Menu Management Handlers (Create & Full Edit)
+  const startEditMenuItem = (item: MenuItem) => {
+    setEditingMenuId(item.id);
+    setMenuFormName(item.name);
+    setMenuFormCategoryId(item.categoryId);
+    setMenuFormPrice(String(item.salePrice));
+    if (
+      item.imageUrl &&
+      item.imageUrl.startsWith('data:image/') &&
+      !item.imageUrl.startsWith('data:image/svg+xml')
+    ) {
+      setMenuFormImageMode('upload');
+      setMenuFormUploadedDataUri(item.imageUrl);
+    } else {
+      setMenuFormImageMode('preset');
+      setMenuFormUploadedDataUri(null);
+    }
+    setMenuFeedback(null);
+  };
+
+  const resetMenuForm = () => {
+    setEditingMenuId(null);
+    setMenuFormName('');
+    setMenuFormPrice('');
+    setMenuFormImageMode('preset');
+    setMenuFormPresetEmoji('🍲');
+    setMenuFormUploadedDataUri(null);
+  };
+
+  const handleSaveMenuForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMenuFeedback(null);
+    try {
+      const imagePayload =
+        menuFormImageMode === 'upload' && menuFormUploadedDataUri
+          ? menuFormUploadedDataUri
+          : menuFormPresetEmoji;
+
+      if (editingMenuId) {
+        await postAction({
+          action: 'updateMenuItem',
+          id: editingMenuId,
+          name: menuFormName,
+          categoryId: menuFormCategoryId,
+          salePrice: Number(menuFormPrice),
+          imageUrl: imagePayload,
+        });
+        setMenuFeedback({
+          type: 'success',
+          text: `Menu "${menuFormName}" berhasil diperbarui (perubahan harga otomatis tercatat di AuditLog).`,
+        });
+      } else {
+        await postAction({
+          action: 'createMenuItem',
+          categoryId: menuFormCategoryId,
+          name: menuFormName,
+          salePrice: Number(menuFormPrice),
+          imageUrl: imagePayload,
+        });
+        setMenuFeedback({
+          type: 'success',
+          text: `Menu baru "${menuFormName}" berhasil ditambahkan ke katalog Warung Mak Enot.`,
+        });
+      }
+      resetMenuForm();
+      await fetchWarungState();
+    } catch (err) {
+      setMenuFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan menu.',
+      });
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMenuFeedback(null);
+    try {
+      const res = await postAction({
+        action: 'createCategory',
+        name: newCategoryName,
+        sortOrder: categories.length + 1,
+      });
+      setNewCategoryName('');
+      setMenuFormCategoryId(res.category.id);
+      setMenuFeedback({
+        type: 'success',
+        text: `Kategori "${res.category.name}" berhasil ditambahkan.`,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setMenuFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menambah kategori.',
+      });
+    }
+  };
+
+  const handleToggleMenuActive = async (item: MenuItem) => {
+    setMenuFeedback(null);
+    try {
+      await postAction({
+        action: 'updateMenuItem',
+        id: item.id,
+        isActive: !item.isActive,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setMenuFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengubah status menu.',
+      });
+    }
+  };
+
+  // Store QRIS Upload & Save Handler
+  const handleSaveStoreQris = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSettingsFeedback(null);
+    try {
+      await postAction({
+        action: 'updateStoreSettings',
+        qrisMerchantName: qrisMerchantInput,
+        qrisNmid: qrisNmidInput,
+        qrisImageUrl: qrisPreviewDataUri,
+      });
+      setSettingsFeedback({
+        type: 'success',
+        text: 'QRIS standar Warung Mak Enot berhasil disimpan dan siap ditampilkan di layar Kasir.',
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setSettingsFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan QRIS toko.',
+      });
+    }
+  };
+
+  // User Management Handlers
+  const startEditUser = (u: PublicUserSummary) => {
+    setEditingUserId(u.id);
+    setUserFormName(u.name);
+    setUserFormRole(u.role);
+    setUserFormEmail(u.email ?? '');
+    setUserFormPin('');
+    setUserFormPassword('');
+    setSettingsFeedback(null);
+  };
+
+  const resetUserForm = () => {
+    setEditingUserId(null);
+    setUserFormName('');
+    setUserFormRole('cashier');
+    setUserFormPin('');
+    setUserFormEmail('');
+    setUserFormPassword('');
+  };
+
+  const handleSaveUserForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSettingsFeedback(null);
+    try {
+      if (editingUserId) {
+        await postAction({
+          action: 'updateUser',
+          id: editingUserId,
+          name: userFormName,
+          role: userFormRole,
+          pin: userFormPin || undefined,
+          email: userFormEmail || null,
+          password: userFormPassword || undefined,
+        });
+        setSettingsFeedback({
+          type: 'success',
+          text: `Data pengguna "${userFormName}" berhasil diperbarui.`,
+        });
+      } else {
+        await postAction({
+          action: 'createUser',
+          name: userFormName,
+          role: userFormRole,
+          pin: userFormPin || undefined,
+          email: userFormEmail || null,
+          password: userFormPassword || null,
+        });
+        setSettingsFeedback({
+          type: 'success',
+          text: `Pengguna baru "${userFormName}" (${userFormRole}) berhasil ditambahkan.`,
+        });
+      }
+      resetUserForm();
+      await fetchWarungState();
+    } catch (err) {
+      setSettingsFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengguna.',
+      });
+    }
+  };
+
+  const handleToggleUserActive = async (u: PublicUserSummary) => {
+    setSettingsFeedback(null);
+    try {
+      await postAction({
+        action: 'updateUser',
+        id: u.id,
+        isActive: !u.isActive,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setSettingsFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengubah status aktif pengguna.',
+      });
+    }
+  };
+
+  const handleConfirmCancelTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetTx) return;
+    setOwnerFeedback(null);
+    try {
+      await postAction({
+        action: 'cancelTransaction',
+        transactionId: cancelTargetTx.id,
+        cancelReason: cancelReasonInput,
+      });
+      cancelTxDialogRef.current?.close();
+      setCancelTargetTx(null);
+      setCancelReasonInput('');
+      setOwnerFeedback({
+        type: 'success',
+        text: `Transaksi ${cancelTargetTx.invoiceNumber} telah dibatalkan dan dicatat ke AuditLog.`,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setOwnerFeedback({
+        type: 'error',
+        text:
+          err instanceof Error ? err.message : 'Gagal membatalkan transaksi.',
+      });
+    }
+  };
+
+  // ============================================================================
+  // VIEW 1: LAYAR KUNCI PIN KASIR & LOGIN OWNER (TANPA KETERANGAN DEMO / HARDCODE)
+  // ============================================================================
+  if (!user) {
+    return (
+      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F8FAFC] p-4">
+        <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 shadow-lg">
+          <div className="mb-5 text-center">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EA580C] text-3xl text-white shadow">
+              🍲
+            </div>
+            <h1 className="text-2xl font-extrabold text-[#0F172A]">
+              {storeSettings.storeName}
+            </h1>
+            <p className="text-sm text-[#475569]">
+              Sistem Kasir & Pembukuan Harian
+            </p>
+          </div>
+
+          {authBanner && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-[#D97706]"
+            >
+              🔒 {authBanner}
+            </div>
+          )}
+
+          {authError && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-[#DC2626]"
+            >
+              ⚠️ {authError}
+            </div>
+          )}
+
+          <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl bg-[#F8FAFC] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setLoginMode('pin');
+                setAuthError(null);
+              }}
+              className={`touch-target rounded-lg py-2.5 text-sm font-bold ${
+                loginMode === 'pin'
+                  ? 'bg-[#2563EB] text-white shadow-sm'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              🔢 Masuk PIN
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoginMode('email');
+                setAuthError(null);
+              }}
+              className={`touch-target rounded-lg py-2.5 text-sm font-bold ${
+                loginMode === 'email'
+                  ? 'bg-[#2563EB] text-white shadow-sm'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              🔑 Login Email Owner
+            </button>
+          </div>
+
+          {loginMode === 'pin' ? (
+            <div>
+              <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] py-3 text-center">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                  Masukkan PIN Anda (4–6 Angka)
+                </p>
+                <div className="tabular-nums h-9 text-3xl font-extrabold tracking-[0.35em] text-[#0F172A]">
+                  {pinInput ? '•'.repeat(pinInput.length) : '— — — —'}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    onClick={() => {
+                      if (pinInput.length < 6) {
+                        setPinInput((prev) => prev + digit);
+                        setAuthError(null);
+                      }
+                    }}
+                    className="touch-target tabular-nums h-14 rounded-xl border border-[#E2E8F0] bg-white text-xl font-extrabold text-[#0F172A] shadow-sm hover:bg-slate-50"
+                  >
+                    {digit}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinInput('');
+                    setAuthError(null);
+                  }}
+                  className="touch-target h-14 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-[#DC2626] hover:bg-red-100"
+                >
+                  Hapus
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pinInput.length < 6) {
+                      setPinInput((prev) => prev + '0');
+                      setAuthError(null);
+                    }
+                  }}
+                  className="touch-target tabular-nums h-14 rounded-xl border border-[#E2E8F0] bg-white text-xl font-extrabold text-[#0F172A] shadow-sm hover:bg-slate-50"
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading || pinInput.length < 4}
+                  onClick={() => handlePinLogin()}
+                  className="touch-target h-14 rounded-xl bg-[#16A34A] text-sm font-extrabold text-white shadow hover:bg-green-700 disabled:opacity-50"
+                >
+                  Masuk →
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleEmailLogin} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="owner-email"
+                  className="mb-1 block text-xs font-bold text-[#0F172A]"
+                >
+                  Email Owner *
+                </label>
+                <input
+                  id="owner-email"
+                  type="email"
+                  required
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="Masukkan email Owner"
+                  aria-errormessage="owner-email-err"
+                  className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
+                />
+                <div id="owner-email-err" className="field-error-msg">
+                  <span aria-hidden="true">⚠️</span> Masukkan alamat email Owner
+                  yang valid.
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="owner-password"
+                  className="mb-1 block text-xs font-bold text-[#0F172A]"
+                >
+                  Password *
+                </label>
+                <input
+                  id="owner-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="Masukkan password"
+                  aria-errormessage="owner-pass-err"
+                  className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
+                />
+                <div id="owner-pass-err" className="field-error-msg">
+                  <span aria-hidden="true">⚠️</span> Password minimal 6 karakter
+                  wajib diisi.
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white shadow hover:bg-blue-700"
+              >
+                Masuk Dashboard Owner
+              </button>
+            </form>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  // ============================================================================
+  // AUTHENTICATED SHELL WITH STRICT ROLE-SEPARATED NAVIGATION
+  // ============================================================================
+  return (
+    <IdleTimeoutProvider
+      timeoutMs={idleTimeoutMinutes * 60 * 1000}
+      isAuthenticated={Boolean(user)}
+      onBeforeLock={preserveDraftCartToSessionStorage}
+      onIdleLock={handleIdleLock}
+    >
+      <div className="min-h-[100dvh] bg-[#F8FAFC] pb-20">
+        <HeaderSessionBar
+          user={user}
+          storeName={storeSettings.storeName}
+          currentBook={currentBook}
+          onLogoutClick={() =>
+            handleIdleLock('Anda telah keluar dari sesi aplikasi.')
+          }
+        />
+
+        {/* Navigation Tabs: Compact Minimalist Segmented Control */}
+        <nav
+          aria-label="Menu Utama Aplikasi"
+          className="border-b border-[#E2E8F0] bg-white px-2.5 py-1.5 sm:px-4"
+        >
+          <div className="mx-auto max-w-7xl">
+            {user.role === 'owner' ? (
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F8FAFC] p-1 sm:grid-cols-6">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('owner')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'owner'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>📊</span>
+                  <span className="truncate">Dashboard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('menu_mgmt')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'menu_mgmt'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>🍽️</span>
+                  <span className="truncate">Menu & Harga</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings_users')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'settings_users'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>⚙️</span>
+                  <span className="truncate">QRIS & User</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('closing')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'closing'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>📘</span>
+                  <span className="truncate">Tutup Buku</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('cash')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'cash'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>💸</span>
+                  <span className="truncate">Kas Harian</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pos')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'pos'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>🍛</span>
+                  <span className="truncate">Kasir POS</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F8FAFC] p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pos')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'pos'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>🍛</span>
+                  <span className="truncate">Kasir</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('today_tx')}
+                  className={`tabular-nums flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'today_tx'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>🧾</span>
+                  <span className="truncate">
+                    Transaksi ({transactions.filter((t) => t.status === 'paid').length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('cash')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'cash'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>💸</span>
+                  <span className="truncate">Kas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('closing')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'closing'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>📘</span>
+                  <span className="truncate">Tutup Buku</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </nav>
+
+        <main className="mx-auto max-w-7xl px-3 py-2.5 sm:px-4 sm:py-4">
+          {/* ==================================================================
+              VIEW KASIR POS VISUAL (OPTIMAL ANDROID >= 6 INCI)
+          ================================================================== */}
+          {activeTab === 'pos' && (
+            <div className="grid grid-cols-1 gap-4 pb-20 md:grid-cols-12 md:gap-6 md:pb-4">
+              <section className="pos-catalog-container md:col-span-7">
+                {currentBook?.status === 'closed' && (
+                  <div
+                    role="alert"
+                    className="mb-2.5 rounded-xl border border-red-300 bg-red-50 p-2.5 text-xs font-bold text-[#DC2626]"
+                  >
+                    ⚠️ Buku hari ini sudah ditutup. Hubungi Owner jika perlu
+                    membuka kembali buku.
+                  </div>
+                )}
+
+                <div className="no-scrollbar sticky top-[45px] z-20 -mx-3 mb-2.5 flex items-center gap-1.5 overflow-x-auto bg-[#F8FAFC]/95 px-3 py-1.5 backdrop-blur md:static md:mx-0 md:flex-wrap md:bg-transparent md:px-0 md:py-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryId('ALL')}
+                    className={`flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                      selectedCategoryId === 'ALL'
+                        ? 'bg-[#2563EB] text-white shadow-sm'
+                        : 'border border-[#E2E8F0] bg-white text-[#475569]'
+                    }`}
+                  >
+                    Semua ({activeMenu.length})
+                  </button>
+                  {categories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategoryId(cat.id)}
+                      className={`flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                        selectedCategoryId === cat.id
+                          ? 'bg-[#EA580C] text-white shadow-sm'
+                          : 'border border-[#E2E8F0] bg-white text-[#475569]'
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="pos-menu-grid">
+                  {filteredMenu.map((item) => {
+                    const inCart = cart.find((c) => c.menuItemId === item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`group relative flex flex-col overflow-hidden rounded-2xl border text-left shadow-sm transition ${
+                          inCart
+                            ? 'border-2 border-[#2563EB] bg-blue-50/30'
+                            : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={currentBook?.status === 'closed'}
+                          onClick={() => addMenuToCart(item)}
+                          className="touch-target flex flex-1 flex-col text-left"
+                        >
+                          <div className="menu-card-media relative bg-amber-50">
+                            {item.imageUrl ? (
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-5xl">
+                                🍲
+                              </div>
+                            )}
+                            <span className="absolute left-2 top-2 rounded-lg bg-[#0F172A]/80 px-2 py-0.5 text-[10px] font-bold text-white">
+                              {item.categoryName}
+                            </span>
+                            {inCart && (
+                              <span className="tabular-nums absolute right-2 top-2 flex h-8 min-w-8 items-center justify-center rounded-full bg-[#2563EB] px-2 text-xs font-extrabold text-white shadow">
+                                {inCart.quantity}x
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-1 flex-col justify-between p-2 sm:p-2.5">
+                            <h3 className="line-clamp-1 text-xs font-extrabold text-[#0F172A] sm:text-sm">
+                              {item.name}
+                            </h3>
+                            <div className="mt-1 flex items-center justify-between">
+                              <span className="tabular-nums text-xs font-extrabold text-[#16A34A] sm:text-sm">
+                                {formatRupiah(item.salePrice)}
+                              </span>
+                              {!inCart && (
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB]">
+                                  + Pilih
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+
+                        {inCart && (
+                          <div className="flex items-center justify-between border-t border-blue-200 bg-blue-50/80 px-2 py-1">
+                            <button
+                              type="button"
+                              aria-label={`Kurangi 1 ${item.name}`}
+                              onClick={() => adjustCartQuantity(item.id, -1)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-sm font-extrabold text-[#DC2626] shadow-sm active:scale-95"
+                            >
+                              −
+                            </button>
+                            <span className="tabular-nums text-[11px] font-extrabold text-[#2563EB]">
+                              {inCart.quantity} porsi
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Tambah 1 ${item.name}`}
+                              onClick={() => addMenuToCart(item)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2563EB] text-sm font-extrabold text-white shadow-sm active:scale-95"
+                            >
+                              +
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <aside ref={checkoutPanelRef} className="md:col-span-5">
+                <div className="sticky top-20 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-md sm:p-5">
+                  <div className="mb-4 flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-[#0F172A]">
+                        Ringkasan Transaksi
+                      </h2>
+                      <p className="text-xs text-[#475569]">
+                        Hitung pesanan pelanggan & kembalian otomatis
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={cart.length === 0}
+                      onClick={() => {
+                        setCart([]);
+                        setPaidAmountInput('');
+                        setPosNotice(null);
+                        window.sessionStorage.removeItem(
+                          DRAFT_CART_STORAGE_KEY
+                        );
+                      }}
+                      className="touch-target rounded-xl bg-[#DC2626] px-3 py-2 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-40"
+                    >
+                      Reset Pesanan
+                    </button>
+                  </div>
+
+                  {posNotice && (
+                    <div
+                      role="status"
+                      className={`mb-4 rounded-xl border p-3 text-xs font-bold ${
+                        posNotice.type === 'success'
+                          ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                          : 'border-red-300 bg-red-50 text-[#DC2626]'
+                      }`}
+                    >
+                      {posNotice.text}
+                    </div>
+                  )}
+
+                  {cart.length === 0 ? (
+                    <div className="my-5 rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-5 text-center text-sm font-medium text-[#475569]">
+                      Ketuk gambar menu di samping untuk mulai menghitung
+                      pesanan.
+                    </div>
+                  ) : (
+                    <div className="mb-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+                      {cart.map((entry) => (
+                        <div
+                          key={entry.menuItemId}
+                          className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5"
+                        >
+                          <div className="min-w-0 flex-1 pr-2">
+                            <p className="truncate text-sm font-bold text-[#0F172A]">
+                              {entry.name}
+                            </p>
+                            <p className="tabular-nums text-xs text-[#475569]">
+                              {formatRupiah(entry.unitPrice)} × {entry.quantity}{' '}
+                              ={' '}
+                              <strong className="text-[#0F172A]">
+                                {formatRupiah(entry.unitPrice * entry.quantity)}
+                              </strong>
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`Kurangi ${entry.name}`}
+                              onClick={() =>
+                                adjustCartQuantity(entry.menuItemId, -1)
+                              }
+                              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-lg font-extrabold text-[#0F172A]"
+                            >
+                              −
+                            </button>
+                            <span className="tabular-nums w-7 text-center text-sm font-extrabold text-[#0F172A]">
+                              {entry.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Tambah ${entry.name}`}
+                              onClick={() =>
+                                adjustCartQuantity(entry.menuItemId, 1)
+                              }
+                              className="touch-target flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563EB] text-lg font-extrabold text-white"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Payment Method Selector */}
+                  <div className="mb-4">
+                    <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#475569]">
+                      Metode Pembayaran
+                    </p>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('cash')}
+                        className={`touch-target rounded-xl border py-3 text-sm font-extrabold ${
+                          paymentMethod === 'cash'
+                            ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                            : 'border-[#E2E8F0] bg-white text-[#475569]'
+                        }`}
+                      >
+                        💵 Cash (Tunai)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('qris');
+                          setPaidAmountInput(String(cartTotal));
+                        }}
+                        className={`touch-target rounded-xl border py-3 text-sm font-extrabold ${
+                          paymentMethod === 'qris'
+                            ? 'border-[#D97706] bg-amber-50 text-[#D97706]'
+                            : 'border-[#E2E8F0] bg-white text-[#475569]'
+                        }`}
+                      >
+                        📱 QRIS Toko
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Cash Input vs Uploaded Store QRIS Display */}
+                  {paymentMethod === 'cash' ? (
+                    <div className="mb-4 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <button
+                          type="button"
+                          onClick={() => setPaidAmountInput(String(cartTotal))}
+                          className="touch-target rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-2 text-xs font-extrabold text-[#0F172A] hover:bg-blue-50"
+                        >
+                          Uang Pas
+                        </button>
+                        {[20000, 50000, 100000].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setPaidAmountInput(String(preset))}
+                            className="touch-target tabular-nums rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-2 text-xs font-extrabold text-[#0F172A] hover:bg-blue-50"
+                          >
+                            {formatRupiah(preset)}
+                          </button>
+                        ))}
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="pos-paid-amount"
+                          className="mb-1 block text-xs font-bold text-[#475569]"
+                        >
+                          Nominal Uang Diterima (Rp)
+                        </label>
+                        <input
+                          id="pos-paid-amount"
+                          type="number"
+                          inputMode="numeric"
+                          enterKeyHint="done"
+                          min={cartTotal || 0}
+                          value={paidAmountInput}
+                          onChange={(e) => setPaidAmountInput(e.target.value)}
+                          placeholder="Ketik nominal uang diterima"
+                          aria-errormessage="pos-paid-error"
+                          className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
+                        />
+                        <div id="pos-paid-error" className="field-error-msg">
+                          <span aria-hidden="true">⚠️</span> Uang diterima
+                          kurang dari Total Bayar.
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50/60 p-3 text-center">
+                      <p className="text-xs font-extrabold text-[#0F172A]">
+                        {storeSettings.qrisMerchantName || storeSettings.storeName}
+                      </p>
+                      {storeSettings.qrisNmid && (
+                        <p className="tabular-nums text-[11px] text-[#475569]">
+                          NMID: {storeSettings.qrisNmid}
+                        </p>
+                      )}
+                      {storeSettings.qrisImageUrl ? (
+                        <div className="mt-2 flex flex-col items-center">
+                          <img
+                            src={storeSettings.qrisImageUrl}
+                            alt="Kode QRIS Standar Toko"
+                            className="max-h-48 w-auto rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => qrisCustomerDialogRef.current?.showModal()}
+                            className="touch-target mt-2 w-full rounded-xl border border-[#D97706] bg-white py-2 text-xs font-extrabold text-[#D97706]"
+                          >
+                            🔍 Tampilkan QRIS Layar Penuh untuk Pelanggan
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="mt-2 rounded-xl bg-white p-3 text-xs font-semibold text-[#D97706]">
+                          Gambar kode QRIS standar toko belum di-upload oleh Owner
+                          (Unggah di menu ⚙️ QRIS Toko & Manajemen User).
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Totals & Change Summary */}
+                  <div className="mb-4 space-y-2 rounded-xl bg-[#F8FAFC] p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-bold text-[#475569]">
+                        Total Bayar
+                      </span>
+                      <span className="tabular-nums text-xl font-extrabold text-[#0F172A]">
+                        {formatRupiah(cartTotal)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-[#E2E8F0] pt-2">
+                      <span className="text-sm font-bold text-[#475569]">
+                        Kembalian
+                      </span>
+                      <span
+                        className={`tabular-nums text-lg font-extrabold ${
+                          computedChange < 0
+                            ? 'text-[#DC2626]'
+                            : 'text-[#16A34A]'
+                        }`}
+                      >
+                        {cartTotal === 0
+                          ? 'Rp 0'
+                          : computedChange < 0
+                            ? `Kurang ${formatRupiah(Math.abs(computedChange))}`
+                            : formatRupiah(computedChange)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={
+                      isLoading ||
+                      cart.length === 0 ||
+                      currentBook?.status === 'closed'
+                    }
+                    onClick={handleCheckout}
+                    className="touch-target w-full rounded-xl bg-[#16A34A] py-4 text-base font-extrabold text-white shadow-md hover:bg-green-700 disabled:opacity-50"
+                  >
+                    ✅ Bayar Sekarang / Selesai
+                  </button>
+
+                  {lastReceipt && (
+                    <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
+                      <div className="flex items-center justify-between font-bold text-[#0F172A]">
+                        <span>Nota Terakhir: {lastReceipt.invoiceNumber}</span>
+                        <span className="uppercase">
+                          {lastReceipt.paymentMethod}
+                        </span>
+                      </div>
+                      <div className="tabular-nums mt-1 flex justify-between text-[#475569]">
+                        <span>
+                          Total: {formatRupiah(lastReceipt.totalAmount)}
+                        </span>
+                        <span>
+                          Kembali: {formatRupiah(lastReceipt.changeAmount)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </aside>
+
+              {/* Fixed Bottom Thumb-Zone Checkout Bar for Android >= 6" Portrait (Compact & Minimalist) */}
+              {cart.length > 0 && (
+                <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E2E8F0] bg-white/95 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
+                  <div className="mx-auto flex max-w-lg items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="tabular-nums flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB] px-2 text-xs font-extrabold text-white">
+                        {cartItemCount}x
+                      </span>
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-semibold leading-none text-[#475569]">
+                          Total Tagihan
+                        </span>
+                        <p className="tabular-nums truncate text-sm font-extrabold leading-tight text-[#0F172A] whitespace-nowrap sm:text-base">
+                          {formatRupiah(cartTotal)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          checkoutPanelRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                          })
+                        }
+                        className="flex h-9 items-center justify-center rounded-lg border border-[#2563EB] bg-blue-50/80 px-2.5 text-[11px] font-extrabold text-[#2563EB] whitespace-nowrap active:scale-95"
+                      >
+                        Uang / QRIS
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          isLoading ||
+                          currentBook?.status === 'closed' ||
+                          (paymentMethod === 'cash' &&
+                            effectivePaidAmount < cartTotal)
+                        }
+                        onClick={handleCheckout}
+                        className="flex h-9 items-center justify-center rounded-lg bg-[#16A34A] px-3.5 text-xs font-extrabold text-white shadow-sm whitespace-nowrap active:scale-95 disabled:opacity-50"
+                      >
+                        ✅ Bayar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==================================================================
+              VIEW KHUSUS KASIR: DAFTAR TRANSAKSI HARI INI SAJA (RINGKAS)
+          ================================================================== */}
+          {activeTab === 'today_tx' && (
+            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    Daftar Transaksi Berjalan Hari Ini ({currentBook?.bookDate ?? '—'})
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Catatan nota pesanan pelanggan yang sudah dilayani pada shift/buku hari ini
+                  </p>
+                </div>
+                <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
+                  {transactions.filter((t) => t.status === 'paid').length} Transaksi Lunas
+                </span>
+              </div>
+
+              {transactions.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#E2E8F0] p-8 text-center text-sm text-[#475569]">
+                  Belum ada transaksi tercatat pada hari ini.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {transactions.map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="tabular-nums text-sm font-extrabold text-[#0F172A]">
+                            {tx.invoiceNumber}
+                          </span>
+                          <span className="tabular-nums text-xs font-semibold text-[#475569]">
+                            • {formatTimeShort(tx.createdAt)}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold uppercase ${
+                              tx.paymentMethod === 'qris'
+                                ? 'bg-amber-100 text-[#D97706]'
+                                : 'bg-blue-100 text-[#2563EB]'
+                            }`}
+                          >
+                            {tx.paymentMethod}
+                          </span>
+                          {tx.status === 'cancelled' && (
+                            <span className="rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-extrabold text-[#DC2626]">
+                              DIBATALKAN
+                            </span>
+                          )}
+                        </div>
+                        <p className="tabular-nums mt-1 text-xs font-medium text-[#475569]">
+                          {tx.items
+                            .map((it) => `${it.itemNameSnapshot} ×${it.quantity}`)
+                            .join(', ')}
+                        </p>
+                      </div>
+                      <div className="tabular-nums text-right">
+                        <p className="text-base font-extrabold text-[#0F172A]">
+                          {formatRupiah(tx.totalAmount)}
+                        </p>
+                        {tx.paymentMethod === 'cash' && tx.changeAmount > 0 && (
+                          <p className="text-[11px] text-[#475569]">
+                            Bayar {formatRupiah(tx.paidAmount)} • Kembali{' '}
+                            {formatRupiah(tx.changeAmount)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ==================================================================
+              VIEW KAS MASUK / KELUAR (BELANJA HARIAN)
+          ================================================================== */}
+          {activeTab === 'cash' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-5">
+                <h2 className="mb-1 text-lg font-extrabold text-[#0F172A]">
+                  Catat Kas Masuk / Keluar Harian
+                </h2>
+                <p className="mb-4 text-xs text-[#475569]">
+                  Belanja bahan harian (ayam, sayur, gas, es batu, plastik)
+                  atau tambah modal receh laci.
+                </p>
+
+                {cashFeedback && (
+                  <div
+                    role="status"
+                    className={`mb-4 rounded-xl border p-3 text-xs font-bold ${
+                      cashFeedback.type === 'success'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                        : 'border-red-300 bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {cashFeedback.text}
+                  </div>
+                )}
+
+                <form onSubmit={handleRecordCashMovement} className="space-y-4">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMovementType('cash_out')}
+                      className={`touch-target rounded-xl border py-2.5 text-xs font-extrabold ${
+                        movementType === 'cash_out'
+                          ? 'border-[#DC2626] bg-red-50 text-[#DC2626]'
+                          : 'border-[#E2E8F0] bg-white text-[#475569]'
+                      }`}
+                    >
+                      📤 Kas Keluar (Belanja/Biaya)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMovementType('cash_in');
+                        setMovementCategory('modal_tambahan');
+                      }}
+                      className={`touch-target rounded-xl border py-2.5 text-xs font-extrabold ${
+                        movementType === 'cash_in'
+                          ? 'border-[#16A34A] bg-emerald-50 text-[#16A34A]'
+                          : 'border-[#E2E8F0] bg-white text-[#475569]'
+                      }`}
+                    >
+                      📥 Kas Masuk (Tambah Modal)
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="cash-source"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Sumber Dana
+                      </label>
+                      <select
+                        id="cash-source"
+                        value={movementSource}
+                        onChange={(e) =>
+                          setMovementSource(
+                            e.target.value as 'cash_drawer' | 'qris_bank'
+                          )
+                        }
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-bold text-[#0F172A]"
+                      >
+                        <option value="cash_drawer">Laci Tunai</option>
+                        <option value="qris_bank">Rekening QRIS / Bank</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cash-category"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Kategori Kas
+                      </label>
+                      <select
+                        id="cash-category"
+                        value={movementCategory}
+                        onChange={(e) =>
+                          setMovementCategory(
+                            e.target.value as
+                              | 'belanja_bahan'
+                              | 'operasional'
+                              | 'modal_tambahan'
+                              | 'lainnya'
+                          )
+                        }
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-bold text-[#0F172A]"
+                      >
+                        <option value="belanja_bahan">Belanja Bahan</option>
+                        <option value="operasional">Operasional Warung</option>
+                        <option value="modal_tambahan">Tambah Modal</option>
+                        <option value="lainnya">Lainnya</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="cash-amount"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Nominal Rupiah *
+                    </label>
+                    <input
+                      id="cash-amount"
+                      type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
+                      required
+                      min={1}
+                      value={movementAmount}
+                      onChange={(e) => setMovementAmount(e.target.value)}
+                      placeholder="Masukkan nominal Rupiah"
+                      aria-errormessage="cash-amount-err"
+                      className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-bold text-[#0F172A]"
+                    />
+                    <div id="cash-amount-err" className="field-error-msg">
+                      <span aria-hidden="true">⚠️</span> Nominal kas wajib lebih
+                      dari Rp 0.
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="cash-notes"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Keterangan Singkat *
+                    </label>
+                    <input
+                      id="cash-notes"
+                      type="text"
+                      required
+                      value={movementNotes}
+                      onChange={(e) => setMovementNotes(e.target.value)}
+                      placeholder="Contoh: Beli gas LPG & es batu"
+                      aria-errormessage="cash-notes-err"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
+                    />
+                    <div id="cash-notes-err" className="field-error-msg">
+                      <span aria-hidden="true">⚠️</span> Keterangan catatan kas
+                      wajib diisi.
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={currentBook?.status === 'closed'}
+                    className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white shadow hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    Simpan Catatan Kas
+                  </button>
+                </form>
+              </section>
+
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+                <div className="mb-4 flex items-center justify-between">
+                  <h3 className="text-base font-extrabold text-[#0F172A]">
+                    Daftar Mutasi Kas Hari Ini ({cashMovements.length})
+                  </h3>
+                  {currentBook && (
+                    <span className="tabular-nums text-xs font-bold text-[#DC2626]">
+                      Total Keluar:{' '}
+                      {formatRupiah(currentBook.totalExpenseAmount)}
+                    </span>
+                  )}
+                </div>
+
+                {cashMovements.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-sm text-[#475569]">
+                    Belum ada catatan kas keluar/masuk pada buku hari ini.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-[#E2E8F0] text-xs uppercase text-[#475569]">
+                          <th className="py-2.5 pr-3">Jenis</th>
+                          <th className="py-2.5 px-3">Kategori & Sumber</th>
+                          <th className="py-2.5 px-3">Keterangan</th>
+                          <th className="py-2.5 pl-3 text-right">Nominal</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {cashMovements.map((m) => (
+                          <tr key={m.id}>
+                            <td className="py-3 pr-3">
+                              <span
+                                className={`rounded-lg px-2 py-1 text-xs font-bold ${
+                                  m.type === 'cash_out'
+                                    ? 'bg-red-50 text-[#DC2626]'
+                                    : 'bg-emerald-50 text-[#16A34A]'
+                                }`}
+                              >
+                                {m.type === 'cash_out'
+                                  ? 'Kas Keluar'
+                                  : 'Kas Masuk'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-xs font-semibold text-[#475569]">
+                              <div>{m.category}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {m.source === 'cash_drawer'
+                                  ? 'Laci Tunai'
+                                  : 'QRIS / Bank'}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 font-medium text-[#0F172A]">
+                              {m.notes}
+                            </td>
+                            <td
+                              className={`tabular-nums py-3 pl-3 text-right font-extrabold ${
+                                m.type === 'cash_out'
+                                  ? 'text-[#DC2626]'
+                                  : 'text-[#16A34A]'
+                              }`}
+                            >
+                              {m.type === 'cash_out' ? '- ' : '+ '}
+                              {formatRupiah(m.amount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* ==================================================================
+              VIEW TUTUP BUKU HARIAN & AUDIT UANG
+          ================================================================== */}
+          {activeTab === 'closing' && currentBook && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <section className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-[#0F172A]">
+                      Rekonsiliasi & Tutup Buku Harian ({currentBook.bookDate})
+                    </h2>
+                    <p className="text-xs text-[#475569]">
+                      Bandingkan perhitungan sistem dengan uang fisik di laci &
+                      mutasi QRIS
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                      currentBook.status === 'open'
+                        ? 'bg-emerald-100 text-[#16A34A]'
+                        : 'bg-slate-200 text-[#0F172A]'
+                    }`}
+                  >
+                    Status: {currentBook.status.toUpperCase()}
+                  </span>
+                </div>
+
+                {closingFeedback && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-3 text-xs font-bold ${
+                      closingFeedback.type === 'success'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                        : 'border-red-300 bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {closingFeedback.text}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                    <p className="text-xs font-semibold text-[#475569]">
+                      Modal Kembalian Awal
+                    </p>
+                    <p className="tabular-nums mt-1 text-base font-extrabold text-[#0F172A]">
+                      {formatRupiah(currentBook.openingCashAmount)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5">
+                    <p className="text-xs font-bold text-[#2563EB]">
+                      Expected Cash (Uang Seharusnya di Laci)
+                    </p>
+                    <p className="tabular-nums mt-1 text-lg font-extrabold text-[#0F172A]">
+                      {formatRupiah(currentBook.expectedCashAmount)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                    <p className="text-xs font-bold text-[#D97706]">
+                      Expected QRIS (Mutasi Seharusnya)
+                    </p>
+                    <p className="tabular-nums mt-1 text-lg font-extrabold text-[#0F172A]">
+                      {formatRupiah(currentBook.expectedQrisAmount)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-4 rounded-2xl border border-[#E2E8F0] p-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="actual-cash-input"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Uang Fisik Akhir (Tunai di Laci) *
+                      </label>
+                      <input
+                        id="actual-cash-input"
+                        type="number"
+                        inputMode="numeric"
+                        enterKeyHint="done"
+                        required
+                        min={0}
+                        disabled={currentBook.status === 'closed'}
+                        value={actualCashInput}
+                        onChange={(e) => setActualCashInput(e.target.value)}
+                        className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
+                      />
+                      <div className="mt-2">
+                        {liveCashDiff === 0 ? (
+                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-[#16A34A]">
+                            ✓ Uang Sesuai (Pas) — Rp 0
+                          </span>
+                        ) : liveCashDiff < 0 ? (
+                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-[#DC2626]">
+                            ⚠️ Selisih Kurang: {formatRupiah(liveCashDiff)}
+                          </span>
+                        ) : (
+                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-[#D97706]">
+                            + Selisih Lebih: +{formatRupiah(liveCashDiff)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="actual-qris-input"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Mutasi QRIS Masuk (Cek Aplikasi QRIS) *
+                      </label>
+                      <input
+                        id="actual-qris-input"
+                        type="number"
+                        inputMode="numeric"
+                        enterKeyHint="done"
+                        required
+                        min={0}
+                        disabled={currentBook.status === 'closed'}
+                        value={actualQrisInput}
+                        onChange={(e) => setActualQrisInput(e.target.value)}
+                        className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
+                      />
+                      <div className="mt-2">
+                        {liveQrisDiff === 0 ? (
+                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-[#16A34A]">
+                            ✓ Uang Sesuai (Pas) — Rp 0
+                          </span>
+                        ) : liveQrisDiff < 0 ? (
+                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-[#DC2626]">
+                            ⚠️ Selisih Kurang: {formatRupiah(liveQrisDiff)}
+                          </span>
+                        ) : (
+                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-[#D97706]">
+                            + Selisih Lebih: +{formatRupiah(liveQrisDiff)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="closing-notes-input"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Catatan Penjelasan Selisih{' '}
+                      {hasLiveDiscrepancy ? '(WAJIB DIISI *)' : '(Opsional)'}
+                    </label>
+                    <textarea
+                      id="closing-notes-input"
+                      rows={2}
+                      required={hasLiveDiscrepancy}
+                      disabled={currentBook.status === 'closed'}
+                      value={closingNotesInput}
+                      onChange={(e) => setClosingNotesInput(e.target.value)}
+                      placeholder="Isi keterangan jika ada selisih uang..."
+                      aria-errormessage="closing-notes-err"
+                      className="w-full rounded-xl border border-[#E2E8F0] p-3 text-sm font-medium text-[#0F172A]"
+                    />
+                    <div id="closing-notes-err" className="field-error-msg">
+                      <span aria-hidden="true">⚠️</span> Wajib mengisi catatan
+                      penjelasan karena terdapat selisih uang.
+                    </div>
+                  </div>
+
+                  {currentBook.status === 'open' && (
+                    <button
+                      type="button"
+                      onClick={() => closeBookDialogRef.current?.showModal()}
+                      className="touch-target w-full rounded-xl bg-[#16A34A] py-3.5 text-sm font-extrabold text-white shadow hover:bg-green-700"
+                    >
+                      🔒 Kunci & Tutup Buku Hari Ini
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              <section className="space-y-5 lg:col-span-5">
+                {currentBook.status === 'closed' && (
+                  <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+                    <h3 className="text-base font-extrabold text-[#0F172A]">
+                      Buka Buku Hari Baru
+                    </h3>
+                    <form onSubmit={handleOpenNewBook} className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label
+                            htmlFor="new-book-date"
+                            className="mb-1 block text-xs font-bold text-[#475569]"
+                          >
+                            Tanggal Buku Baru
+                          </label>
+                          <input
+                            id="new-book-date"
+                            type="date"
+                            required
+                            value={newBookDate}
+                            onChange={(e) => setNewBookDate(e.target.value)}
+                            className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="new-book-cash"
+                            className="mb-1 block text-xs font-bold text-[#475569]"
+                          >
+                            Modal Awal Laci (Rp)
+                          </label>
+                          <input
+                            id="new-book-cash"
+                            type="number"
+                            inputMode="numeric"
+                            enterKeyHint="done"
+                            min={0}
+                            required
+                            value={openingCashInput}
+                            onChange={(e) =>
+                              setOpeningCashInput(e.target.value)
+                            }
+                            placeholder="0"
+                            className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="submit"
+                        className="touch-target w-full rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white"
+                      >
+                        + Buka Buku Baru
+                      </button>
+                    </form>
+
+                    {user.role === 'owner' && (
+                      <form
+                        onSubmit={handleReopenBook}
+                        className="space-y-2 border-t border-[#E2E8F0] pt-3"
+                      >
+                        <label
+                          htmlFor="reopen-reason"
+                          className="block text-xs font-bold text-[#D97706]"
+                        >
+                          Khusus Owner: Buka Kembali Kunci Buku Ini
+                        </label>
+                        <input
+                          id="reopen-reason"
+                          type="text"
+                          required
+                          value={reopenReasonInput}
+                          onChange={(e) => setReopenReasonInput(e.target.value)}
+                          placeholder="Alasan buka kunci buku..."
+                          className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="touch-target w-full rounded-xl border border-[#D97706] bg-amber-50 py-2.5 text-xs font-extrabold text-[#D97706]"
+                        >
+                          🔓 Buka Kembali Kunci Buku
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* ==================================================================
+              VIEW KHUSUS OWNER 1 (MENU UTAMA): DASHBOARD OWNER & DETAIL LAPORAN
+          ================================================================== */}
+          {user.role === 'owner' && activeTab === 'owner' && currentBook && (
+            <div className="space-y-6">
+              {ownerFeedback && (
+                <div
+                  role="status"
+                  className={`rounded-xl border p-3.5 text-xs font-bold ${
+                    ownerFeedback.type === 'success'
+                      ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                      : 'border-red-300 bg-red-50 text-[#DC2626]'
+                  }`}
+                >
+                  {ownerFeedback.text}
+                </div>
+              )}
+
+              {/* Summary Financial Cards */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+                  <p className="text-xs font-bold uppercase text-[#475569]">
+                    Penjualan Hari Ini
+                  </p>
+                  <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#0F172A]">
+                    {formatRupiah(currentBook.totalSalesAmount)}
+                  </p>
+                  <p className="mt-1 text-xs text-[#475569]">
+                    Total omzet transaksi lunas
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+                  <p className="text-xs font-bold uppercase text-[#2563EB]">
+                    Saldo Laci & QRIS
+                  </p>
+                  <p className="tabular-nums mt-1 text-lg font-extrabold text-[#0F172A]">
+                    Cash: {formatRupiah(currentBook.expectedCashAmount)}
+                  </p>
+                  <p className="tabular-nums text-xs font-bold text-[#D97706]">
+                    QRIS: {formatRupiah(currentBook.expectedQrisAmount)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+                  <p className="text-xs font-bold uppercase text-[#DC2626]">
+                    Kas Keluar (Belanja Harian)
+                  </p>
+                  <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#DC2626]">
+                    {formatRupiah(currentBook.totalExpenseAmount)}
+                  </p>
+                  <p className="mt-1 text-xs text-[#475569]">
+                    Total belanja bahan & operasional
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-sm">
+                  <p className="text-xs font-bold uppercase text-[#16A34A]">
+                    Laba Bersih (Keuntungan)
+                  </p>
+                  <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#16A34A]">
+                    {formatRupiah(currentBook.netIncomeAmount)}
+                  </p>
+                  <p className="mt-1 text-xs text-[#475569]">
+                    Penjualan dikurangi belanja harian
+                  </p>
+                </div>
+              </div>
+
+              {/* Prominent Table: Rekap Penjualan per Menu & Kategori */}
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-[#0F172A]">
+                      Rekap Penjualan per Menu & Kategori
+                    </h2>
+                    <p className="text-xs text-[#475569]">
+                      Rincian porsi Soto, Minuman, dan Lauk yang terjual beserta
+                      nilai Rupiah
+                    </p>
+                  </div>
+                  <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
+                    Total Terjual:{' '}
+                    {menuSalesReport.reduce((acc, r) => acc + r.quantitySold, 0)}{' '}
+                    Porsi
+                  </span>
+                </div>
+
+                {menuSalesReport.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-sm text-[#475569]">
+                    Belum ada transaksi penjualan berstatus lunas hari ini.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-[#E2E8F0] text-xs uppercase text-[#475569]">
+                          <th className="py-2.5 pr-3">Nama Menu</th>
+                          <th className="py-2.5 px-3">Kategori</th>
+                          <th className="py-2.5 px-3 text-right">
+                            Jumlah Terjual (Porsi)
+                          </th>
+                          <th className="py-2.5 pl-3 text-right">
+                            Total Pendapatan (Rupiah)
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {menuSalesReport.map((row) => (
+                          <tr key={row.menuItemId}>
+                            <td className="py-3 pr-3 font-extrabold text-[#0F172A]">
+                              {row.itemName}
+                            </td>
+                            <td className="py-3 px-3">
+                              <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-[#EA580C]">
+                                {row.categoryName}
+                              </span>
+                            </td>
+                            <td className="tabular-nums py-3 px-3 text-right font-extrabold text-[#2563EB]">
+                              {row.quantitySold} porsi
+                            </td>
+                            <td className="tabular-nums py-3 pl-3 text-right font-extrabold text-[#16A34A]">
+                              {formatRupiah(row.totalRevenue)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {/* Detail Riwayat Transaksi & Pembatalan Nota + AuditLog */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+                  <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
+                    Detail Nota Transaksi & Pembatalan ({transactions.length})
+                  </h3>
+                  {transactions.length === 0 ? (
+                    <p className="text-xs text-[#475569]">
+                      Belum ada transaksi tercatat hari ini.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] uppercase text-[#475569]">
+                            <th className="py-2 pr-2">No. Nota</th>
+                            <th className="py-2 px-2">Rincian Item Snapshot</th>
+                            <th className="py-2 px-2">Metode & Status</th>
+                            <th className="py-2 px-2 text-right">Total</th>
+                            <th className="py-2 pl-2 text-right">Aksi Owner</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0]">
+                          {transactions.map((tx) => (
+                            <tr key={tx.id}>
+                              <td className="tabular-nums py-2.5 pr-2 font-bold text-[#0F172A]">
+                                {tx.invoiceNumber}
+                              </td>
+                              <td className="py-2.5 px-2 text-[#475569]">
+                                {tx.items.map((it) => (
+                                  <div key={it.id} className="tabular-nums">
+                                    {it.itemNameSnapshot} × {it.quantity} (
+                                    {formatRupiah(it.unitPriceSnapshot)})
+                                  </div>
+                                ))}
+                                {tx.cancelReason && (
+                                  <div className="mt-1 font-bold text-[#DC2626]">
+                                    Alasan Batal: {tx.cancelReason}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2">
+                                <span className="mr-1 rounded bg-slate-100 px-1.5 py-0.5 font-bold uppercase">
+                                  {tx.paymentMethod}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-bold ${
+                                    tx.status === 'paid'
+                                      ? 'bg-emerald-100 text-[#16A34A]'
+                                      : 'bg-red-100 text-[#DC2626]'
+                                  }`}
+                                >
+                                  {tx.status}
+                                </span>
+                              </td>
+                              <td className="tabular-nums py-2.5 px-2 text-right font-extrabold text-[#0F172A]">
+                                {formatRupiah(tx.totalAmount)}
+                              </td>
+                              <td className="py-2.5 pl-2 text-right">
+                                {tx.status === 'paid' &&
+                                  currentBook.status === 'open' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCancelTargetTx(tx);
+                                        setCancelReasonInput('');
+                                        cancelTxDialogRef.current?.showModal();
+                                      }}
+                                      className="touch-target rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-[#DC2626] hover:bg-red-100"
+                                    >
+                                      Batalkan Nota
+                                    </button>
+                                  )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-5">
+                  <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
+                    Audit Jejak (`AuditLog` — {auditLogs.length})
+                  </h3>
+                  <div className="max-h-96 overflow-y-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[#E2E8F0] uppercase text-[#475569]">
+                          <th className="py-2 pr-2">Aksi</th>
+                          <th className="py-2 px-2">Entitas</th>
+                          <th className="py-2 pl-2">Detail Perubahan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {auditLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td className="py-2 pr-2 font-extrabold text-[#2563EB]">
+                              {log.action}
+                            </td>
+                            <td className="py-2 px-2 font-semibold text-[#0F172A]">
+                              {log.entityType}
+                            </td>
+                            <td className="tabular-nums py-2 pl-2 font-mono text-[11px] text-[#475569]">
+                              {log.afterData ?? '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================================
+              VIEW KHUSUS OWNER 2: KELOLA MENU & HARGA (FULL EDITABLE + FOTO/IKON)
+          ================================================================== */}
+          {user.role === 'owner' && activeTab === 'menu_mgmt' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <section className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-5">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    {editingMenuId ? '✏️ Edit Menu & Harga' : '➕ Tambah Menu Baru'}
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Ubah nama, kategori, harga jual bebas, serta pilih ikon
+                    kuliner atau upload foto makanan langsung dari HP/galeri.
+                  </p>
+                </div>
+
+                {menuFeedback && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-3 text-xs font-bold ${
+                      menuFeedback.type === 'success'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                        : 'border-red-300 bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {menuFeedback.text}
+                  </div>
+                )}
+
+                <form onSubmit={handleSaveMenuForm} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="menu-form-name"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Nama Menu Makanan / Minuman *
+                    </label>
+                    <input
+                      id="menu-form-name"
+                      type="text"
+                      required
+                      value={menuFormName}
+                      onChange={(e) => setMenuFormName(e.target.value)}
+                      placeholder="Contoh: Soto Ayam Spesial"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-bold text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="menu-form-category"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Kategori *
+                      </label>
+                      <select
+                        id="menu-form-category"
+                        value={menuFormCategoryId}
+                        onChange={(e) => setMenuFormCategoryId(e.target.value)}
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-bold text-[#0F172A]"
+                      >
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="menu-form-price"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Harga Jual (Rupiah Bulat) *
+                      </label>
+                      <input
+                        id="menu-form-price"
+                        type="number"
+                        inputMode="numeric"
+                        enterKeyHint="done"
+                        required
+                        min={500}
+                        value={menuFormPrice}
+                        onChange={(e) => setMenuFormPrice(e.target.value)}
+                        placeholder="Contoh: 15000"
+                        className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-extrabold text-[#16A34A]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Sumber Gambar / Ikon Menu */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                    <p className="mb-2 text-xs font-extrabold text-[#0F172A]">
+                      Sumber Gambar / Ikon Menu:
+                    </p>
+                    <div className="mb-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMenuFormImageMode('preset')}
+                        className={`touch-target rounded-lg py-2 text-xs font-extrabold ${
+                          menuFormImageMode === 'preset'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'border border-[#E2E8F0] bg-white text-[#475569]'
+                        }`}
+                      >
+                        🎨 Pilih Ikon Kuliner Bawaan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMenuFormImageMode('upload')}
+                        className={`touch-target rounded-lg py-2 text-xs font-extrabold ${
+                          menuFormImageMode === 'upload'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'border border-[#E2E8F0] bg-white text-[#475569]'
+                        }`}
+                      >
+                        📷 Upload Foto dari HP/Galeri
+                      </button>
+                    </div>
+
+                    {menuFormImageMode === 'preset' ? (
+                      <div>
+                        <p className="mb-2 text-[11px] text-[#475569]">
+                          Ketuk salah satu ikon di bawah (otomatis dibuatkan
+                          kartu ilustrasi menu):
+                        </p>
+                        <div className="grid grid-cols-4 gap-2 sm:grid-cols-4">
+                          {iconPresets.map((preset) => (
+                            <button
+                              key={preset.emoji}
+                              type="button"
+                              onClick={() =>
+                                setMenuFormPresetEmoji(preset.emoji)
+                              }
+                              className={`touch-target flex flex-col items-center justify-center rounded-xl border p-2 text-center transition ${
+                                menuFormPresetEmoji === preset.emoji
+                                  ? 'border-2 border-[#2563EB] bg-blue-50 shadow-sm'
+                                  : 'border-[#E2E8F0] bg-white hover:bg-slate-50'
+                              }`}
+                            >
+                              <span className="text-2xl">{preset.emoji}</span>
+                              <span className="mt-1 line-clamp-1 text-[10px] font-bold text-[#475569]">
+                                {preset.label}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const dataUri = await compressImageFileToDataUri(
+                              file,
+                              480,
+                              360
+                            );
+                            setMenuFormUploadedDataUri(dataUri);
+                          }}
+                          className="block w-full text-xs text-[#475569] file:mr-3 file:rounded-lg file:border-0 file:bg-[#2563EB] file:px-3 file:py-2 file:text-xs file:font-bold file:text-white"
+                        />
+                        {menuFormUploadedDataUri && (
+                          <img
+                            src={menuFormUploadedDataUri}
+                            alt="Preview Foto Menu"
+                            className="h-32 w-44 rounded-xl border border-[#E2E8F0] object-cover"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex gap-2">
+                    {editingMenuId && (
+                      <button
+                        type="button"
+                        onClick={resetMenuForm}
+                        className="touch-target rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-xs font-extrabold text-[#475569]"
+                      >
+                        Batal Edit
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="touch-target flex-1 rounded-xl bg-[#16A34A] py-3 text-sm font-extrabold text-white shadow hover:bg-green-700"
+                    >
+                      {editingMenuId
+                        ? '💾 Simpan Perubahan Menu'
+                        : '➕ Tambahkan Menu'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Tambah Kategori Baru */}
+                <form
+                  onSubmit={handleCreateCategory}
+                  className="border-t border-[#E2E8F0] pt-4"
+                >
+                  <label
+                    htmlFor="new-cat-name"
+                    className="mb-1.5 block text-xs font-bold text-[#0F172A]"
+                  >
+                    Tambah Kategori Menu Baru
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="new-cat-name"
+                      type="text"
+                      required
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      placeholder="Contoh: Paket Hemat / Camilan"
+                      className="touch-target flex-1 rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                    />
+                    <button
+                      type="submit"
+                      className="touch-target rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-extrabold text-white"
+                    >
+                      + Kategori
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              {/* Daftar Semua Menu (Klik Edit untuk Ubah Nama/Harga/Gambar) */}
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+                <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
+                  Daftar Katalog Menu ({allMenu.length} Item)
+                </h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {allMenu.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`flex items-center gap-3 rounded-2xl border p-3 ${
+                        editingMenuId === item.id
+                          ? 'border-2 border-[#2563EB] bg-blue-50/40'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="h-16 w-20 shrink-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-amber-50">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-2xl">
+                            🍲
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-extrabold text-[#0F172A]">
+                          {item.name}
+                        </p>
+                        <p className="text-[11px] font-semibold text-[#475569]">
+                          {item.categoryName}
+                        </p>
+                        <p className="tabular-nums mt-0.5 text-sm font-extrabold text-[#16A34A]">
+                          {formatRupiah(item.salePrice)}
+                        </p>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditMenuItem(item)}
+                          className="touch-target rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-extrabold text-white shadow-sm"
+                        >
+                          ✏️ Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMenuActive(item)}
+                          className={`touch-target rounded-xl px-3 py-1.5 text-xs font-bold ${
+                            item.isActive
+                              ? 'bg-emerald-100 text-[#16A34A]'
+                              : 'bg-slate-200 text-[#475569]'
+                          }`}
+                        >
+                          {item.isActive ? 'Aktif' : 'Nonaktif'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ==================================================================
+              VIEW KHUSUS OWNER 3: UPLOAD QRIS STANDAR TOKO & ROLE USER MANAGEMENT
+          ================================================================== */}
+          {user.role === 'owner' && activeTab === 'settings_users' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {settingsFeedback && (
+                <div
+                  role="status"
+                  className={`rounded-xl border p-3.5 text-xs font-bold lg:col-span-12 ${
+                    settingsFeedback.type === 'success'
+                      ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                      : 'border-red-300 bg-red-50 text-[#DC2626]'
+                  }`}
+                >
+                  {settingsFeedback.text}
+                </div>
+              )}
+
+              {/* Left Column: Menetapkan QRIS Standar Toko (Upload Sendiri) */}
+              <section className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-5">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    📱 Tetapkan QRIS Standar Toko
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Upload gambar kode QRIS resmi Warung Mak Enot agar otomatis
+                    muncul di layar kasir saat pelanggan memilih bayar via QRIS.
+                  </p>
+                </div>
+
+                <form onSubmit={handleSaveStoreQris} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="qris-merchant-name"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Nama Merchant QRIS *
+                    </label>
+                    <input
+                      id="qris-merchant-name"
+                      type="text"
+                      required
+                      value={qrisMerchantInput}
+                      onChange={(e) => setQrisMerchantInput(e.target.value)}
+                      placeholder="Contoh: WARUNG MAK ENOT"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-bold text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="qris-nmid"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      NMID QRIS (Opsional)
+                    </label>
+                    <input
+                      id="qris-nmid"
+                      type="text"
+                      value={qrisNmidInput}
+                      onChange={(e) => setQrisNmidInput(e.target.value)}
+                      placeholder="Contoh: ID102003004005"
+                      className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="qris-file-upload"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Upload Gambar Kode QRIS Toko (JPG / PNG / WebP) *
+                    </label>
+                    <input
+                      id="qris-file-upload"
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const dataUri = await compressImageFileToDataUri(
+                          file,
+                          800,
+                          800
+                        );
+                        setQrisPreviewDataUri(dataUri);
+                      }}
+                      className="block w-full text-xs text-[#475569] file:mr-3 file:rounded-xl file:border-0 file:bg-[#2563EB] file:px-4 file:py-2.5 file:text-xs file:font-extrabold file:text-white"
+                    />
+                  </div>
+
+                  {qrisPreviewDataUri ? (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 text-center">
+                      <p className="mb-2 text-xs font-extrabold text-[#D97706]">
+                        Preview QRIS Standar Toko:
+                      </p>
+                      <img
+                        src={qrisPreviewDataUri}
+                        alt="Preview QRIS Warung Mak Enot"
+                        className="mx-auto max-h-60 rounded-xl border border-[#E2E8F0] bg-white p-2 shadow"
+                      />
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-4 text-center text-xs text-[#475569]">
+                      Belum ada gambar QRIS yang di-upload. Pilih file gambar
+                      QRIS milik toko di atas.
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="touch-target w-full rounded-xl bg-[#16A34A] py-3 text-sm font-extrabold text-white shadow hover:bg-green-700"
+                  >
+                    💾 Simpan QRIS Standar Toko
+                  </button>
+                </form>
+              </section>
+
+              {/* Right Column: Role & User Management (Kelola Kasir & Owner) */}
+              <section className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    👥 Manajemen Pengguna & Role (Kasir / Owner)
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Tambah petugas kasir baru, atur PIN 4–6 angka untuk akses
+                    layar kasir, atau nonaktifkan akun petugas.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={handleSaveUserForm}
+                  className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4"
+                >
+                  <p className="text-xs font-extrabold text-[#0F172A]">
+                    {editingUserId
+                      ? '✏️ Edit Pengguna / Ganti PIN'
+                      : '➕ Tambah Pengguna Baru'}
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="user-form-name"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Nama Lengkap *
+                      </label>
+                      <input
+                        id="user-form-name"
+                        type="text"
+                        required
+                        value={userFormName}
+                        onChange={(e) => setUserFormName(e.target.value)}
+                        placeholder="Contoh: Mbak Rina (Kasir Pagi)"
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="user-form-role"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Role Akses *
+                      </label>
+                      <select
+                        id="user-form-role"
+                        value={userFormRole}
+                        onChange={(e) =>
+                          setUserFormRole(
+                            e.target.value as 'cashier' | 'owner'
+                          )
+                        }
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold"
+                      >
+                        <option value="cashier">
+                          Kasir (Hanya POS, Transaksi Hari Ini, Kas, & Tutup Buku)
+                        </option>
+                        <option value="owner">
+                          Owner (Akses Penuh Dashboard, Menu, & Audit)
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label
+                        htmlFor="user-form-pin"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        PIN Numpad (4–6 Angka){' '}
+                        {editingUserId ? '(Isi jika ganti)' : '*'}
+                      </label>
+                      <input
+                        id="user-form-pin"
+                        type="password"
+                        inputMode="numeric"
+                        enterKeyHint="done"
+                        maxLength={6}
+                        required={!editingUserId && userFormRole === 'cashier'}
+                        value={userFormPin}
+                        onChange={(e) =>
+                          setUserFormPin(e.target.value.replace(/\D/g, ''))
+                        }
+                        placeholder="4-6 angka"
+                        className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-extrabold"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="user-form-email"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Email (Khusus Owner)
+                      </label>
+                      <input
+                        id="user-form-email"
+                        type="email"
+                        value={userFormEmail}
+                        onChange={(e) => setUserFormEmail(e.target.value)}
+                        placeholder="Opsional untuk kasir"
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="user-form-pass"
+                        className="mb-1 block text-xs font-bold text-[#0F172A]"
+                      >
+                        Password Email
+                      </label>
+                      <input
+                        id="user-form-pass"
+                        type="password"
+                        value={userFormPassword}
+                        onChange={(e) => setUserFormPassword(e.target.value)}
+                        placeholder={
+                          editingUserId ? 'Kosongkan jika tetap' : 'Min. 6 karakter'
+                        }
+                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    {editingUserId && (
+                      <button
+                        type="button"
+                        onClick={resetUserForm}
+                        className="touch-target rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#475569]"
+                      >
+                        Batal
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="touch-target flex-1 rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white shadow"
+                    >
+                      {editingUserId
+                        ? '💾 Simpan Perubahan Pengguna'
+                        : '➕ Tambah Pengguna'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Daftar User Terdaftar */}
+                <div className="space-y-2.5">
+                  {usersList.map((u) => (
+                    <div
+                      key={u.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] p-3"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-extrabold text-[#0F172A]">
+                            {u.name}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold uppercase ${
+                              u.role === 'owner'
+                                ? 'bg-amber-100 text-[#EA580C]'
+                                : 'bg-blue-100 text-[#2563EB]'
+                            }`}
+                          >
+                            {u.role}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              u.hasPin
+                                ? 'bg-emerald-50 text-[#16A34A]'
+                                : 'bg-slate-100 text-[#475569]'
+                            }`}
+                          >
+                            {u.hasPin ? 'PIN Aktif' : 'Tanpa PIN'}
+                          </span>
+                        </div>
+                        {u.email && (
+                          <p className="text-xs text-[#475569]">{u.email}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startEditUser(u)}
+                          className="touch-target rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-bold text-[#2563EB]"
+                        >
+                          ✏️ Edit / Ganti PIN
+                        </button>
+                        {u.id !== user.userId && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleUserActive(u)}
+                            className={`touch-target rounded-xl px-3 py-1.5 text-xs font-bold ${
+                              u.isActive
+                                ? 'bg-emerald-100 text-[#16A34A]'
+                                : 'bg-red-100 text-[#DC2626]'
+                            }`}
+                          >
+                            {u.isActive ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+        </main>
+
+        {/* ====================================================================
+            NATIVE <dialog> MODAL 1: KONFIRMASI TUTUP BUKU
+        ==================================================================== */}
+        <dialog
+          ref={closeBookDialogRef}
+          {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
+          aria-labelledby="dialog-close-book-title"
+          className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-[#0F172A] shadow-2xl"
+        >
+          <h3
+            id="dialog-close-book-title"
+            className="text-lg font-extrabold text-[#0F172A]"
+          >
+            Konfirmasi Tutup Buku Harian
+          </h3>
+          <p className="mt-1 text-xs text-[#475569]">
+            Setelah buku ditutup, kasir tidak dapat menambah atau membatalkan
+            transaksi untuk tanggal ini.
+          </p>
+
+          {currentBook && (
+            <div className="tabular-nums my-4 space-y-1.5 rounded-xl bg-[#F8FAFC] p-3.5 text-xs">
+              <div className="flex justify-between">
+                <span>Uang Fisik Tunai di Laci:</span>
+                <strong>{formatRupiah(parsedActualCash)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Selisih Tunai:</span>
+                <strong
+                  className={
+                    liveCashDiff === 0
+                      ? 'text-[#16A34A]'
+                      : liveCashDiff < 0
+                        ? 'text-[#DC2626]'
+                        : 'text-[#D97706]'
+                  }
+                >
+                  {formatRupiah(liveCashDiff)}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Mutasi QRIS Masuk:</span>
+                <strong>{formatRupiah(parsedActualQris)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Selisih QRIS:</span>
+                <strong
+                  className={
+                    liveQrisDiff === 0
+                      ? 'text-[#16A34A]'
+                      : liveQrisDiff < 0
+                        ? 'text-[#DC2626]'
+                        : 'text-[#D97706]'
+                  }
+                >
+                  {formatRupiah(liveQrisDiff)}
+                </strong>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => closeBookDialogRef.current?.close()}
+              className="touch-target rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-bold text-[#475569]"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmCloseBook}
+              className="touch-target rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-extrabold text-white"
+            >
+              Ya, Kunci & Tutup Buku Hari Ini
+            </button>
+          </div>
+        </dialog>
+
+        {/* ====================================================================
+            NATIVE <dialog> MODAL 2: PEMBATALAN TRANSAKSI (OWNER ONLY)
+        ==================================================================== */}
+        <dialog
+          ref={cancelTxDialogRef}
+          {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
+          aria-labelledby="dialog-cancel-tx-title"
+          className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-[#0F172A] shadow-2xl"
+        >
+          <form onSubmit={handleConfirmCancelTransaction} className="space-y-4">
+            <h3
+              id="dialog-cancel-tx-title"
+              className="text-lg font-extrabold text-[#DC2626]"
+            >
+              Pembatalan Transaksi ({cancelTargetTx?.invoiceNumber})
+            </h3>
+            <p className="text-xs text-[#475569]">
+              Transaksi yang dibatalkan tidak dihitung ke pendapatan bersih dan
+              wajib mencantumkan alasan di AuditLog.
+            </p>
+            <div>
+              <label
+                htmlFor="cancel-tx-reason"
+                className="mb-1 block text-xs font-bold text-[#0F172A]"
+              >
+                Alasan Pembatalan *
+              </label>
+              <input
+                id="cancel-tx-reason"
+                type="text"
+                required
+                value={cancelReasonInput}
+                onChange={(e) => setCancelReasonInput(e.target.value)}
+                placeholder="Contoh: Salah input item pesanan pelanggan"
+                aria-errormessage="cancel-tx-reason-err"
+                className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+              />
+              <div id="cancel-tx-reason-err" className="field-error-msg">
+                <span aria-hidden="true">⚠️</span> Alasan pembatalan wajib
+                diisi.
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => cancelTxDialogRef.current?.close()}
+                className="touch-target rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-bold text-[#475569]"
+              >
+                Tutup
+              </button>
+              <button
+                type="submit"
+                className="touch-target rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-extrabold text-white"
+              >
+                Konfirmasi Batalkan Transaksi
+              </button>
+            </div>
+          </form>
+        </dialog>
+
+        {/* ====================================================================
+            NATIVE <dialog> MODAL 3: TAMPILAN QRIS LAYAR PENUH UNTUK PELANGGAN
+        ==================================================================== */}
+        <dialog
+          ref={qrisCustomerDialogRef}
+          {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
+          aria-labelledby="dialog-qris-title"
+          className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-5 text-center text-[#0F172A] shadow-2xl"
+        >
+          <h3 id="dialog-qris-title" className="text-lg font-extrabold text-[#0F172A]">
+            {storeSettings.qrisMerchantName || storeSettings.storeName}
+          </h3>
+          {storeSettings.qrisNmid && (
+            <p className="tabular-nums text-xs text-[#475569]">
+              NMID: {storeSettings.qrisNmid}
+            </p>
+          )}
+          <div className="my-3 rounded-xl bg-amber-50 p-3">
+            <p className="text-xs font-bold text-[#475569]">Total Pembayaran QRIS</p>
+            <p className="tabular-nums text-2xl font-extrabold text-[#16A34A]">
+              {formatRupiah(cartTotal)}
+            </p>
+          </div>
+          {storeSettings.qrisImageUrl && (
+            <img
+              src={storeSettings.qrisImageUrl}
+              alt="QRIS Standar Warung Mak Enot"
+              className="mx-auto max-h-72 w-auto rounded-xl border border-[#E2E8F0] bg-white p-2"
+            />
+          )}
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => qrisCustomerDialogRef.current?.close()}
+              className="touch-target rounded-xl border border-[#E2E8F0] py-2.5 text-xs font-bold text-[#475569]"
+            >
+              Tutup
+            </button>
+            <button
+              type="button"
+              disabled={cart.length === 0 || isLoading}
+              onClick={handleCheckout}
+              className="touch-target rounded-xl bg-[#16A34A] py-2.5 text-xs font-extrabold text-white"
+            >
+              ✅ Sudah Dibayar (Selesai)
+            </button>
+          </div>
+        </dialog>
+      </div>
+    </IdleTimeoutProvider>
+  );
+}
