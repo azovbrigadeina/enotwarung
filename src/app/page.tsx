@@ -3853,85 +3853,72 @@ export default function WarungMakEnotPage() {
         >
           {receiptTx && (
             <div>
-              <div id="receipt-print-root">
-                <div className="border-b border-dashed border-[#CBD5E1] pb-3 text-center">
-                  <h3
-                    id="dialog-receipt-title"
-                    className="text-base font-extrabold tracking-wide text-[#0F172A]"
-                  >
-                    {storeSettings.storeName}
-                  </h3>
+              <div id="receipt-print-root" className="thermal-receipt">
+                <div className="tr-center">
+                  <div className="tr-store">{storeSettings.storeName}</div>
                   {storeSettings.qrisNmid && (
-                    <p className="tabular-nums text-[10px] text-[#475569]">
-                      NMID: {storeSettings.qrisNmid}
-                    </p>
+                    <div className="tr-muted">NMID: {storeSettings.qrisNmid}</div>
                   )}
-                  <p className="tabular-nums mt-1 text-[11px] font-bold text-[#475569]">
-                    {receiptTx.invoiceNumber}
-                  </p>
-                  <p className="tabular-nums text-[11px] text-[#475569]">
+                  <div className="tr-muted">{storeSettings.qrisMerchantName}</div>
+                  <div className="tr-dash" />
+                  <div className="tr-line">
+                    <span>{receiptTx.invoiceNumber}</span>
+                  </div>
+                  <div className="tr-muted">
                     {new Date(receiptTx.createdAt).toLocaleString('id-ID', {
                       dateStyle: 'short',
                       timeStyle: 'short',
                     })}
-                    {' • '}
-                    {receiptTx.createdByName || 'Kasir'}
-                  </p>
+                  </div>
+                  <div className="tr-muted">
+                    Kasir: {receiptTx.createdByName || '-'}
+                  </div>
+                  <div className="tr-dash" />
                 </div>
 
-                <div className="border-b border-dashed border-[#CBD5E1] py-3">
-                  <table className="w-full text-xs">
-                    <tbody>
-                      {receiptTx.items.map((it) => (
-                        <tr key={it.id} className="align-top">
-                          <td className="py-1 pr-1">
-                            <span className="block font-bold text-[#0F172A]">
-                              {it.itemNameSnapshot}
-                            </span>
-                            <span className="tabular-nums text-[10px] text-[#475569]">
-                              {formatRupiah(it.unitPriceSnapshot)} × {it.quantity}
-                            </span>
-                          </td>
-                          <td className="tabular-nums py-1 text-right font-bold text-[#0F172A]">
-                            {formatRupiah(it.lineTotal)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                {receiptTx.items.map((it) => (
+                  <div key={it.id} className="tr-item">
+                    <div className="tr-item-name">{it.itemNameSnapshot}</div>
+                    <div className="tr-item-row">
+                      <span>
+                        {it.quantity} x {formatRupiah(it.unitPriceSnapshot)}
+                      </span>
+                      <span>{formatRupiah(it.lineTotal)}</span>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="tr-dash" />
+
+                <div className="tr-line tr-total">
+                  <span>TOTAL</span>
+                  <span>{formatRupiah(receiptTx.totalAmount)}</span>
+                </div>
+                <div className="tr-line">
+                  <span>Bayar ({receiptTx.paymentMethod.toUpperCase()})</span>
+                  <span>{formatRupiah(receiptTx.paidAmount)}</span>
+                </div>
+                <div className="tr-line">
+                  <span>Kembalian</span>
+                  <span>{formatRupiah(receiptTx.changeAmount)}</span>
                 </div>
 
-                <div className="tabular-nums space-y-1 py-3 text-xs">
-                  <div className="flex justify-between font-extrabold">
-                    <span>TOTAL</span>
-                    <span>{formatRupiah(receiptTx.totalAmount)}</span>
-                  </div>
-                  <div className="flex justify-between text-[#475569]">
-                    <span>
-                      Bayar ({receiptTx.paymentMethod.toUpperCase()})
-                    </span>
-                    <span>{formatRupiah(receiptTx.paidAmount)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold">
-                    <span>Kembalian</span>
-                    <span>{formatRupiah(receiptTx.changeAmount)}</span>
-                  </div>
-                </div>
+                <div className="tr-dash" />
 
                 {receiptTx.status === 'cancelled' && (
-                  <div className="mb-2 rounded-lg bg-red-50 p-2 text-center text-[11px] font-extrabold text-[#DC2626]">
-                    *** TRANSAKSI DIBATALKAN ***
+                  <div className="tr-center tr-cancel">
+                    <div>*** TRANSAKSI DIBATALKAN ***</div>
                     {receiptTx.cancelReason && (
-                      <span className="block font-semibold">
-                        Alasan: {receiptTx.cancelReason}
-                      </span>
+                      <div className="tr-muted">{receiptTx.cancelReason}</div>
                     )}
+                    <div className="tr-dash" />
                   </div>
                 )}
 
-                <p className="border-t border-dashed border-[#CBD5E1] pt-2 text-center text-[10px] text-[#475569]">
-                  Terima kasih 🙏 Selamat menikmati!
-                </p>
+                <div className="tr-center tr-muted">
+                  <div>Terima kasih atas kunjungan Anda</div>
+                  <div>== Selamat menikmati ==</div>
+                </div>
               </div>
 
               <div className="no-print mt-4 grid grid-cols-2 gap-2">

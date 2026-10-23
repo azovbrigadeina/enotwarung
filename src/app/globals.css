@@ -144,15 +144,84 @@ nextjs-portal,
 
 /* Print: hanya struk yang tercetak.
    Isi struk diklon ke #print-area sebelum window.print()
-   (lihat handlePrintReceipt di page.tsx). */
+   (lihat handlePrintReceipt di page.tsx).
+   Format: struk thermal 58mm (paper roll standar mini printer POS). */
+@page {
+  size: 58mm auto;
+  margin: 0;
+}
 @media print {
+  html,
+  body {
+    width: 58mm !important;
+    background: #fff !important;
+  }
   body.printing-receipt > *:not(#print-area) {
     display: none !important;
   }
   body.printing-receipt #print-area {
     display: block !important;
     position: static !important;
-    font-family: ui-monospace, monospace;
+    width: 58mm !important;
+    margin: 0 !important;
+    padding: 2mm !important;
     color: #000 !important;
+    font-family: 'Courier New', ui-monospace, monospace !important;
   }
+}
+
+/* ====== Tampilan struk thermal (di dialog & di print) ====== */
+.thermal-receipt {
+  width: 100%;
+  max-width: 54mm;
+  margin: 0 auto;
+  padding: 3mm;
+  background: #fff;
+  color: #0f172a;
+  font-family: 'Courier New', ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  border: 1px dashed #cbd5e1;
+}
+.tr-center {
+  text-align: center;
+}
+.tr-store {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tr-muted {
+  color: #475569;
+  font-size: 10px;
+}
+.tr-dash {
+  border-top: 1px dashed #94a3b8;
+  margin: 4px 0;
+}
+.tr-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tr-total {
+  font-size: 13px;
+  font-weight: 800;
+}
+.tr-item {
+  margin-bottom: 3px;
+}
+.tr-item-name {
+  font-weight: 700;
+  word-break: break-word;
+}
+.tr-item-row {
+  display: flex;
+  justify-content: space-between;
+  color: #334155;
+}
+.tr-cancel {
+  color: #dc2626;
+  font-weight: 800;
 }
