@@ -1343,11 +1343,23 @@ export default function WarungMakEnotPage() {
     }
   };
 
-  // Cetak struk via window.print (hanya isi dialog struk yang tercetak)
+  // Cetak struk: clone isi struk ke elemen terpisah di body, print, bersihkan.
   const handlePrintReceipt = () => {
+    const source = document.getElementById('receipt-print-root');
+    if (!source) return;
+    let printArea = document.getElementById('print-area');
+    if (!printArea) {
+      printArea = document.createElement('div');
+      printArea.id = 'print-area';
+      document.body.appendChild(printArea);
+    }
+    printArea.innerHTML = source.innerHTML;
     document.body.classList.add('printing-receipt');
     window.print();
-    setTimeout(() => document.body.classList.remove('printing-receipt'), 500);
+    setTimeout(() => {
+      document.body.classList.remove('printing-receipt');
+      printArea?.remove();
+    }, 500);
   };
 
   // ============================================================================
