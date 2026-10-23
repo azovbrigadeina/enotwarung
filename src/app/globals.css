@@ -142,29 +142,6 @@ nextjs-portal,
   display: none !important;
 }
 
-/* Print: hanya struk yang tercetak */
-@media print {
-  body.printing-receipt > div:not(#receipt-print-root) {
-    display: none !important;
-  }
-  body.printing-receipt #receipt-print-root {
-    position: absolute !important;
-    inset: 0 !important;
-    background: white !important;
-  }
-  body.printing-receipt dialog#receipt-dialog {
-    position: static !important;
-    border: none !important;
-    box-shadow: none !important;
-    max-width: 100% !important;
-    width: 100% !important;
-    padding: 0 !important;
-  }
-  body.printing-receipt .no-print {
-    display: none !important;
-  }
-}
-
 /* Print: hanya struk yang tercetak.
    Isi struk diklon ke #print-area sebelum window.print()
    (lihat handlePrintReceipt di page.tsx). */

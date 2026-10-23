@@ -1351,10 +1351,13 @@ export default function WarungMakEnotPage() {
     if (!printArea) {
       printArea = document.createElement('div');
       printArea.id = 'print-area';
+      printArea.style.display = 'none';
       document.body.appendChild(printArea);
     }
     printArea.innerHTML = source.innerHTML;
     document.body.classList.add('printing-receipt');
+    // Pastikan terlihat saat print (inline style akan kalah dari @media print !important)
+    printArea.style.display = 'block';
     window.print();
     setTimeout(() => {
       document.body.classList.remove('printing-receipt');
