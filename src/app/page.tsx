@@ -156,6 +156,13 @@ function formatRupiah(amount: number): string {
   return `${sign}Rp ${Math.abs(amount).toLocaleString('id-ID')}`;
 }
 
+/** Tampilan input dengan pemisah ribuan: 5000 -> "5.000" */
+function formatThousands(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+}
+
 function formatTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
@@ -469,6 +476,8 @@ export default function WarungMakEnotPage() {
   const closeBookDialogRef = useRef<HTMLDialogElement | null>(null);
   const cancelTxDialogRef = useRef<HTMLDialogElement | null>(null);
   const qrisCustomerDialogRef = useRef<HTMLDialogElement | null>(null);
+  const receiptDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [receiptTx, setReceiptTx] = useState<TransactionRecord | null>(null);
   const checkoutPanelRef = useRef<HTMLElement | null>(null);
   const tokenRef = useRef<string | null>(null);
   const isLoggingOutRef = useRef<boolean>(false);
@@ -487,12 +496,21 @@ export default function WarungMakEnotPage() {
     const cleanupQris = setupDialogLightDismissFallback(
       qrisCustomerDialogRef.current
     );
+    const cleanupReceipt = setupDialogLightDismissFallback(
+      receiptDialogRef.current
+    );
     return () => {
       cleanupClose?.();
       cleanupCancel?.();
       cleanupQris?.();
+      cleanupReceipt?.();
     };
   }, [user]);
+
+  const openReceipt = (tx: TransactionRecord) => {
+    setReceiptTx(tx);
+    receiptDialogRef.current?.showModal();
+  };
 
   useEffect(() => {
     const syncAria = (target: EventTarget | null) => {
@@ -846,7 +864,8 @@ export default function WarungMakEnotPage() {
         (acc, c) => acc + c.unitPrice * c.quantity,
         0
       );
-      if (!paidAmountInput || Number(paidAmountInput) < nextTotal) {
+      const parsedPaid = Number(paidAmountInput.replace(/\D/g, '')) || 0;
+      if (!paidAmountInput || parsedPaid < nextTotal) {
         setPaidAmountInput(String(nextTotal));
       }
       return next;
@@ -1319,6 +1338,13 @@ export default function WarungMakEnotPage() {
           err instanceof Error ? err.message : 'Gagal membatalkan transaksi.',
       });
     }
+  };
+
+  // Cetak struk via window.print (hanya isi dialog struk yang tercetak)
+  const handlePrintReceipt = () => {
+    document.body.classList.add('printing-receipt');
+    window.print();
+    setTimeout(() => document.body.classList.remove('printing-receipt'), 500);
   };
 
   // ============================================================================
@@ -1935,7 +1961,11 @@ export default function WarungMakEnotPage() {
                         <button
                           type="button"
                           onClick={() => setPaidAmountInput(String(cartTotal))}
-                          className="touch-target rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-2 text-xs font-extrabold text-[#0F172A] hover:bg-blue-50"
+                          className={`touch-target rounded-xl border px-2 py-2 text-xs font-extrabold ${
+                            effectivePaidAmount === cartTotal && cartTotal > 0
+                              ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                              : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:bg-blue-50'
+                          }`}
                         >
                           Uang Pas
                         </button>
@@ -1944,7 +1974,11 @@ export default function WarungMakEnotPage() {
                             key={preset}
                             type="button"
                             onClick={() => setPaidAmountInput(String(preset))}
-                            className="touch-target tabular-nums rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-2 text-xs font-extrabold text-[#0F172A] hover:bg-blue-50"
+                            className={`touch-target tabular-nums rounded-xl border px-2 py-2 text-xs font-extrabold ${
+                              effectivePaidAmount === preset
+                                ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:bg-blue-50'
+                            }`}
                           >
                             {formatRupiah(preset)}
                           </button>
@@ -1959,12 +1993,13 @@ export default function WarungMakEnotPage() {
                         </label>
                         <input
                           id="pos-paid-amount"
-                          type="number"
+                          type="text"
                           inputMode="numeric"
                           enterKeyHint="done"
-                          min={cartTotal || 0}
-                          value={paidAmountInput}
-                          onChange={(e) => setPaidAmountInput(e.target.value)}
+                          value={formatThousands(paidAmountInput)}
+                          onChange={(e) =>
+                            setPaidAmountInput(e.target.value.replace(/\D/g, ''))
+                          }
                           placeholder="Ketik nominal uang diterima"
                           aria-errormessage="pos-paid-error"
                           className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
@@ -2149,9 +2184,11 @@ export default function WarungMakEnotPage() {
               ) : (
                 <div className="space-y-2.5">
                   {transactions.map((tx) => (
-                    <div
+                    <button
                       key={tx.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5"
+                      type="button"
+                      onClick={() => openReceipt(tx)}
+                      className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-left transition hover:border-[#2563EB] hover:bg-blue-50/60"
                     >
                       <div>
                         <div className="flex items-center gap-2">
@@ -2182,18 +2219,26 @@ export default function WarungMakEnotPage() {
                             .join(', ')}
                         </p>
                       </div>
-                      <div className="tabular-nums text-right">
-                        <p className="text-base font-extrabold text-[#0F172A]">
-                          {formatRupiah(tx.totalAmount)}
-                        </p>
-                        {tx.paymentMethod === 'cash' && tx.changeAmount > 0 && (
-                          <p className="text-[11px] text-[#475569]">
-                            Bayar {formatRupiah(tx.paidAmount)} • Kembali{' '}
-                            {formatRupiah(tx.changeAmount)}
+                      <div className="tabular-nums flex items-center gap-3 text-right">
+                        <div>
+                          <p className="text-base font-extrabold text-[#0F172A]">
+                            {formatRupiah(tx.totalAmount)}
                           </p>
-                        )}
+                          {tx.paymentMethod === 'cash' && tx.changeAmount > 0 && (
+                            <p className="text-[11px] text-[#475569]">
+                              Bayar {formatRupiah(tx.paidAmount)} • Kembali{' '}
+                              {formatRupiah(tx.changeAmount)}
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-[11px] font-extrabold text-[#2563EB]"
+                          title="Lihat struk / detail pesanan"
+                        >
+                          🧾 Struk
+                        </span>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -3776,6 +3821,119 @@ export default function WarungMakEnotPage() {
               ✅ Sudah Dibayar (Selesai)
             </button>
           </div>
+        </dialog>
+
+        {/* ====================================================================
+            NATIVE <dialog> MODAL 4: STRUK / DETAIL TRANSAKSI
+        ==================================================================== */}
+        <dialog
+          id="receipt-dialog"
+          ref={receiptDialogRef}
+          {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
+          aria-labelledby="dialog-receipt-title"
+          className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-5 text-[#0F172A] shadow-2xl"
+        >
+          {receiptTx && (
+            <div>
+              <div id="receipt-print-root">
+                <div className="border-b border-dashed border-[#CBD5E1] pb-3 text-center">
+                  <h3
+                    id="dialog-receipt-title"
+                    className="text-base font-extrabold tracking-wide text-[#0F172A]"
+                  >
+                    {storeSettings.storeName}
+                  </h3>
+                  {storeSettings.qrisNmid && (
+                    <p className="tabular-nums text-[10px] text-[#475569]">
+                      NMID: {storeSettings.qrisNmid}
+                    </p>
+                  )}
+                  <p className="tabular-nums mt-1 text-[11px] font-bold text-[#475569]">
+                    {receiptTx.invoiceNumber}
+                  </p>
+                  <p className="tabular-nums text-[11px] text-[#475569]">
+                    {new Date(receiptTx.createdAt).toLocaleString('id-ID', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    })}
+                    {' • '}
+                    {receiptTx.createdByName || 'Kasir'}
+                  </p>
+                </div>
+
+                <div className="border-b border-dashed border-[#CBD5E1] py-3">
+                  <table className="w-full text-xs">
+                    <tbody>
+                      {receiptTx.items.map((it) => (
+                        <tr key={it.id} className="align-top">
+                          <td className="py-1 pr-1">
+                            <span className="block font-bold text-[#0F172A]">
+                              {it.itemNameSnapshot}
+                            </span>
+                            <span className="tabular-nums text-[10px] text-[#475569]">
+                              {formatRupiah(it.unitPriceSnapshot)} × {it.quantity}
+                            </span>
+                          </td>
+                          <td className="tabular-nums py-1 text-right font-bold text-[#0F172A]">
+                            {formatRupiah(it.lineTotal)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="tabular-nums space-y-1 py-3 text-xs">
+                  <div className="flex justify-between font-extrabold">
+                    <span>TOTAL</span>
+                    <span>{formatRupiah(receiptTx.totalAmount)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#475569]">
+                    <span>
+                      Bayar ({receiptTx.paymentMethod.toUpperCase()})
+                    </span>
+                    <span>{formatRupiah(receiptTx.paidAmount)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span>Kembalian</span>
+                    <span>{formatRupiah(receiptTx.changeAmount)}</span>
+                  </div>
+                </div>
+
+                {receiptTx.status === 'cancelled' && (
+                  <div className="mb-2 rounded-lg bg-red-50 p-2 text-center text-[11px] font-extrabold text-[#DC2626]">
+                    *** TRANSAKSI DIBATALKAN ***
+                    {receiptTx.cancelReason && (
+                      <span className="block font-semibold">
+                        Alasan: {receiptTx.cancelReason}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <p className="border-t border-dashed border-[#CBD5E1] pt-2 text-center text-[10px] text-[#475569]">
+                  Terima kasih 🙏 Selamat menikmati!
+                </p>
+              </div>
+
+              <div className="no-print mt-4 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => receiptDialogRef.current?.close()}
+                  className="touch-target rounded-xl border border-[#E2E8F0] py-2.5 text-xs font-bold text-[#475569]"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintReceipt}
+                  className="touch-target rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white"
+                >
+                  🖨️ Cetak Struk
+                </button>
+              </div>
+            </div>
+          )}
         </dialog>
       </div>
     </IdleTimeoutProvider>
