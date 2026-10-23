@@ -8,7 +8,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { IdleSessionGuard } from '@/domain/auth/idle-timer';
+import { IdleSessionGuard } from '@/domain/idle-timer';
 
 interface IdleTimeoutContextValue {
   remainingSeconds: number;

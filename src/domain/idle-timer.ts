@@ -1,4 +1,4 @@
-// src/domain/auth/idle-timer.ts
+// src/domain/idle-timer.ts
 export class IdleSessionGuard {
   private lastActivityAt: number;
 

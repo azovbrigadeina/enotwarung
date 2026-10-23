@@ -1,0 +1,874 @@
+// src/lib/client-ledger.ts
+// Client-side ledger: semua akses Firestore langsung dari browser.
+// Pola sama dengan enot-mart-app-2026 (Spark plan, tanpa server).
+// Semua validasi finansial diterapkan di sini + di firewall aturan Firestore.
+
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  runTransaction,
+  setDoc,
+  where,
+  limit as fsLimit,
+} from 'firebase/firestore';
+import { getFs } from './firebase-client';
+import {
+  calculateCartTotals,
+  calculateDailyBookReconciliation,
+  calculatePaymentChange,
+  formatInvoiceNumber,
+} from '@/domain/accounting-math';
+
+export interface CategoryRecord {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface MenuItemRecord {
+  id: string;
+  categoryId: string;
+  name: string;
+  imageUrl: string | null;
+  salePrice: number;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface DailyBookRecord {
+  id: string;
+  bookDate: string;
+  status: 'open' | 'closed';
+  openedByUserId: string;
+  openedAtMs: number;
+  openingCashAmount: number;
+  closedByUserId: string | null;
+  closedAtMs: number | null;
+  expectedCashAmount: number;
+  actualCashCounted: number | null;
+  cashDifference: number | null;
+  expectedQrisAmount: number;
+  actualQrisCounted: number | null;
+  qrisDifference: number | null;
+  totalSalesAmount: number;
+  totalExpenseAmount: number;
+  netIncomeAmount: number;
+  closingNotes: string | null;
+}
+
+export interface TransactionRecord {
+  id: string;
+  dailyBookId: string;
+  invoiceNumber: string;
+  createdByUserId: string;
+  createdByName: string;
+  status: 'paid' | 'cancelled';
+  paymentMethod: 'cash' | 'qris';
+  totalAmount: number;
+  paidAmount: number;
+  changeAmount: number;
+  notes: string | null;
+  createdAtMs: number;
+  cancelledAtMs: number | null;
+  cancelledByUserId: string | null;
+  cancelReason: string | null;
+  items: TransactionItemRecord[];
+}
+
+export interface TransactionItemRecord {
+  id: string;
+  transactionId: string;
+  menuItemId: string;
+  categoryNameSnapshot: string;
+  itemNameSnapshot: string;
+  unitPriceSnapshot: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface CashMovementRecord {
+  id: string;
+  dailyBookId: string;
+  type: 'cash_in' | 'cash_out';
+  source: 'cash_drawer' | 'qris_bank';
+  category: 'belanja_bahan' | 'operasional' | 'modal_tambahan' | 'lainnya';
+  amount: number;
+  notes: string;
+  createdByUserId: string;
+  createdByName: string;
+  createdAtMs: number;
+}
+
+export interface AppUserRecord {
+  id: string;
+  name: string;
+  role: 'owner' | 'cashier';
+  email: string | null;
+  pinHash: string | null;
+  isActive: boolean;
+  createdAtMs: number;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorUserId: string;
+  actorName: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  beforeData: string | null;
+  afterData: string | null;
+  createdAtMs: number;
+}
+
+export interface StoreSettingsRecord {
+  storeName: string;
+  qrisMerchantName: string;
+  qrisNmid: string;
+  qrisImageUrl: string | null;
+  updatedAtMs: number | null;
+  updatedByUserId: string | null;
+}
+
+export interface SessionUser {
+  userId: string;
+  name: string;
+  role: 'owner' | 'cashier';
+}
+
+export class ClientLedgerError extends Error {}
+
+const SESSION_TTL_MS = 15 * 60 * 1000;
+const SESSION_STORAGE_KEY = 'warung_client_session_v1';
+const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+
+interface ClientSession {
+  sessionId: string;
+  role: 'owner' | 'cashier';
+  expiresAtMs: number;
+  lastRefreshMs: number;
+}
+
+let activeSession: ClientSession | null = null;
+
+/** Buat dokumen sesi di Firestore (dipakai security rules utk otorisasi). */
+async function createSessionDoc(
+  sessionId: string,
+  user: SessionUser,
+  expiresAtMs: number
+): Promise<void> {
+  await setDoc(doc(getFs(), 'sessions', sessionId), {
+    userId: user.userId,
+    name: user.name,
+    role: user.role,
+    createdAtMs: Date.now(),
+    expiresAtMs,
+  });
+}
+
+async function refreshSession(): Promise<void> {
+  if (!activeSession) return;
+  const now = Date.now();
+  if (now - activeSession.lastRefreshMs < SESSION_REFRESH_INTERVAL_MS) return;
+  const newExpiry = now + SESSION_TTL_MS;
+  await createSessionDoc(activeSession.sessionId, {
+    userId: activeSession.sessionId,
+    name: 'session',
+    role: activeSession.role,
+  }, newExpiry).catch(() => {});
+  activeSession = { ...activeSession, expiresAtMs: newExpiry, lastRefreshMs: now };
+  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(activeSession));
+}
+
+async function ensureSession(): Promise<void> {
+  if (!activeSession) {
+    throw new ClientLedgerError('Sesi berakhir. Masukkan PIN lagi.');
+  }
+  if (Date.now() > activeSession.expiresAtMs) {
+    await logoutSession();
+    throw new ClientLedgerError('Sesi berakhir. Masukkan PIN lagi.');
+  }
+  await refreshSession();
+}
+
+async function logoutSession(): Promise<void> {
+  if (activeSession) {
+    await deleteDoc(doc(getFs(), 'sessions', activeSession.sessionId)).catch(() => {});
+  }
+  activeSession = null;
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
+function newSessionId(): string {
+  return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+}
+
+function assertInt(value: number, label: string): void {
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+    throw new ClientLedgerError(`${label} tidak valid.`);
+  }
+}
+
+function assertOwner(actor: SessionUser): void {
+  if (actor.role !== 'owner') {
+    throw new ClientLedgerError('Aksi ini hanya dapat dilakukan Owner.');
+  }
+}
+
+const EXPENSE_CATEGORIES = ['belanja_bahan', 'operasional'];
+
+/** Tanggal hari ini zona WIB, format YYYY-MM-DD. */
+export function todayInJakarta(): string {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Jakarta',
+  }).format(new Date());
+}
+
+// ---------- Users & login ----------
+
+function hashPinSimple(pin: string, salt: string): Promise<string> {
+  // SHA-256 dengan salt via WebCrypto. Rate-limit sisi klien + aturan Firestore.
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  return crypto.subtle.digest('SHA-256', data).then((buf) => {
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  });
+}
+
+/** Hash PIN untuk menyimpan/mengubah PIN user (dipakai Owner). */
+export function pinHashForUser(userId: string, pin: string): Promise<string> {
+  if (!/^\d{4,6}$/.test(pin)) {
+    throw new ClientLedgerError('PIN harus berupa 4 sampai 6 angka.');
+  }
+  return hashPinSimple(pin, userId);
+}
+
+export async function listAppUsers(): Promise<AppUserRecord[]> {
+  const snap = await getDocs(collection(getFs(), 'users'));
+  return snap.docs.map((d) => ({ ...(d.data() as AppUserRecord), id: d.id }));
+}
+
+export async function loginWithPin(
+  pin: string
+): Promise<{ user: SessionUser; record: AppUserRecord }> {
+  if (!/^\d{4,6}$/.test(pin)) {
+    throw new ClientLedgerError('PIN harus berupa 4 sampai 6 angka.');
+  }
+  // Rate limit sederhana di localStorage: maks 5 gagal per menit
+  const rlKey = 'warung_pin_attempts';
+  const now = Date.now();
+  const attempts: number[] = JSON.parse(
+    localStorage.getItem(rlKey) ?? '[]'
+  ).filter((t: number) => now - t < 60_000);
+  if (attempts.length >= 5) {
+    throw new ClientLedgerError('Terlalu banyak percobaan PIN. Tunggu 1 menit.');
+  }
+
+  const users = (await listAppUsers()).filter((u) => u.isActive && u.pinHash);
+  for (const candidate of users) {
+    const hash = await hashPinSimple(pin, candidate.id);
+    if (hash === candidate.pinHash) {
+      localStorage.setItem(rlKey, JSON.stringify([]));
+      const user: SessionUser = {
+        userId: candidate.id,
+        name: candidate.name,
+        role: candidate.role,
+      };
+      // Buat sesi Firestore utk security rules
+      const sessionId = newSessionId();
+      const expiresAtMs = Date.now() + SESSION_TTL_MS;
+      await createSessionDoc(sessionId, user, expiresAtMs);
+      activeSession = {
+        sessionId,
+        role: candidate.role,
+        expiresAtMs,
+        lastRefreshMs: Date.now(),
+      };
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(activeSession));
+      return { user, record: candidate };
+    }
+  }
+  attempts.push(now);
+  localStorage.setItem(rlKey, JSON.stringify(attempts));
+  throw new ClientLedgerError('PIN tidak dikenali. Silakan coba lagi.');
+}
+
+export async function logoutClientSession(): Promise<void> {
+  await logoutSession();
+}
+
+export async function saveAppUser(
+  actor: SessionUser,
+  user: AppUserRecord
+): Promise<void> {
+  assertOwner(actor);
+  await setDoc(doc(getFs(), 'users', user.id), user);
+}
+
+// ---------- Katalog ----------
+
+export async function listCategories(): Promise<CategoryRecord[]> {
+  const snap = await getDocs(collection(getFs(), 'categories'));
+  return snap.docs
+    .map((d) => ({ ...(d.data() as CategoryRecord), id: d.id }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export async function saveCategory(
+  actor: SessionUser,
+  category: CategoryRecord
+): Promise<void> {
+  assertOwner(actor);
+  await setDoc(doc(getFs(), 'categories', category.id), category);
+}
+
+export async function listMenuItems(): Promise<MenuItemRecord[]> {
+  const snap = await getDocs(collection(getFs(), 'menu_items'));
+  return snap.docs
+    .map((d) => ({ ...(d.data() as MenuItemRecord), id: d.id }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export async function saveMenuItem(
+  actor: SessionUser,
+  item: MenuItemRecord
+): Promise<void> {
+  assertOwner(actor);
+  assertInt(item.salePrice, 'Harga jual');
+  await setDoc(doc(getFs(), 'menu_items', item.id), item);
+}
+
+// ---------- Buku harian ----------
+
+export async function listDailyBooks(): Promise<DailyBookRecord[]> {
+  const snap = await getDocs(
+    query(collection(getFs(), 'daily_books'), orderBy('bookDate', 'asc'))
+  );
+  return snap.docs.map((d) => ({ ...(d.data() as DailyBookRecord), id: d.id }));
+}
+
+export async function saveDailyBook(book: DailyBookRecord): Promise<void> {
+  await setDoc(doc(getFs(), 'daily_books', book.id), book);
+}
+
+export async function openDailyBook(
+  actor: SessionUser,
+  input: { bookDate: string; openingCashAmount: number }
+): Promise<DailyBookRecord> {
+  assertInt(input.openingCashAmount, 'Modal uang kembalian awal');
+  return runTransaction(getFs(), async (tx) => {
+    const openSnap = await getDocs(
+      query(
+        collection(getFs(), 'daily_books'),
+        where('status', '==', 'open'),
+        fsLimit(1)
+      )
+    );
+    if (!openSnap.empty) {
+      throw new ClientLedgerError('Masih ada buku harian yang berstatus aktif (open).');
+    }
+    const dateSnap = await getDocs(
+      query(
+        collection(getFs(), 'daily_books'),
+        where('bookDate', '==', input.bookDate),
+        fsLimit(1)
+      )
+    );
+    if (!dateSnap.empty) {
+      throw new ClientLedgerError(`Buku untuk tanggal ${input.bookDate} sudah dibuat.`);
+    }
+    const book: DailyBookRecord = {
+      id: doc(collection(getFs(), 'daily_books')).id,
+      bookDate: input.bookDate,
+      status: 'open',
+      openedByUserId: actor.userId,
+      openedAtMs: Date.now(),
+      openingCashAmount: input.openingCashAmount,
+      closedByUserId: null,
+      closedAtMs: null,
+      expectedCashAmount: input.openingCashAmount,
+      actualCashCounted: null,
+      cashDifference: null,
+      expectedQrisAmount: 0,
+      actualQrisCounted: null,
+      qrisDifference: null,
+      totalSalesAmount: 0,
+      totalExpenseAmount: 0,
+      netIncomeAmount: 0,
+      closingNotes: null,
+    };
+    tx.set(doc(getFs(), 'daily_books', book.id), book);
+    return book;
+  });
+}
+
+// ---------- Agregat & rekonsiliasi ----------
+
+async function computeBookAggregates(bookId: string) {
+  const [txSnap, mvSnap] = await Promise.all([
+    getDocs(query(collection(getFs(), 'transactions'), where('dailyBookId', '==', bookId))),
+    getDocs(query(collection(getFs(), 'cash_movements'), where('dailyBookId', '==', bookId))),
+  ]);
+  const paidTx = txSnap.docs
+    .map((d) => d.data() as TransactionRecord)
+    .filter((t) => t.status === 'paid');
+  const movements = mvSnap.docs.map((d) => d.data() as CashMovementRecord);
+
+  const paidCashSalesTotal = paidTx
+    .filter((t) => t.paymentMethod === 'cash')
+    .reduce((acc, t) => acc + t.totalAmount, 0);
+  const paidQrisSalesTotal = paidTx
+    .filter((t) => t.paymentMethod === 'qris')
+    .reduce((acc, t) => acc + t.totalAmount, 0);
+
+  const sum = (pred: (m: CashMovementRecord) => boolean) =>
+    movements.filter(pred).reduce((acc, m) => acc + m.amount, 0);
+
+  return {
+    paidCashSalesTotal,
+    paidQrisSalesTotal,
+    cashDrawerInTotal: sum((m) => m.type === 'cash_in' && m.source === 'cash_drawer'),
+    cashDrawerOutTotal: sum((m) => m.type === 'cash_out' && m.source === 'cash_drawer'),
+    qrisInTotal: sum((m) => m.type === 'cash_in' && m.source === 'qris_bank'),
+    qrisOutTotal: sum((m) => m.type === 'cash_out' && m.source === 'qris_bank'),
+    // Expense = pengeluaran riil saja; transfer antar kas & tarik modal bukan beban.
+    totalExpenseOut: sum(
+      (m) =>
+        m.type === 'cash_out' && EXPENSE_CATEGORIES.includes(m.category)
+    ),
+  };
+}
+
+export async function recalculateBook(book: DailyBookRecord): Promise<DailyBookRecord> {
+  const agg = await computeBookAggregates(book.id);
+  const recon = calculateDailyBookReconciliation({
+    openingCashAmount: book.openingCashAmount,
+    ...agg,
+    actualCashCounted: book.actualCashCounted ?? 0,
+    actualQrisCounted: book.actualQrisCounted ?? 0,
+  });
+  const updated: DailyBookRecord = {
+    ...book,
+    expectedCashAmount: recon.expectedCashAmount,
+    expectedQrisAmount: recon.expectedQrisAmount,
+    totalSalesAmount: recon.totalSalesAmount,
+    totalExpenseAmount: recon.totalExpenseAmount,
+    netIncomeAmount: recon.netIncomeAmount,
+  };
+  await saveDailyBook(updated);
+  return updated;
+}
+
+// ---------- Transaksi ----------
+
+export async function recordTransaction(
+  actor: SessionUser,
+  input: {
+    bookId: string;
+    paymentMethod: 'cash' | 'qris';
+    paidAmount: number;
+    items: Array<{ menuItemId: string; quantity: number }>;
+    notes?: string;
+  }
+): Promise<TransactionRecord> {
+  assertInt(input.paidAmount, 'Uang diterima');
+  if (input.items.length === 0) {
+    throw new ClientLedgerError('Belum ada item. Pilih menu untuk mulai transaksi.');
+  }
+
+  const [books, menu, cats] = await Promise.all([
+    listDailyBooks(),
+    listMenuItems(),
+    listCategories(),
+  ]);
+  const book = books.find((b) => b.id === input.bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  if (book.status === 'closed') {
+    throw new ClientLedgerError(
+      'Buku hari ini sudah ditutup. Hubungi Owner jika perlu membuka kembali buku.'
+    );
+  }
+
+  const snapshots = input.items.map((entry) => {
+    const item = menu.find((m) => m.id === entry.menuItemId);
+    if (!item) throw new ClientLedgerError('Item menu tidak ditemukan.');
+    if (!item.isActive) {
+      throw new ClientLedgerError(`Menu ${item.name} sedang tidak aktif.`);
+    }
+    return {
+      menuItemId: item.id,
+      itemNameSnapshot: item.name,
+      categoryNameSnapshot:
+        cats.find((c) => c.id === item.categoryId)?.name ?? 'Umum',
+      unitPriceSnapshot: item.salePrice,
+      quantity: entry.quantity,
+    };
+  });
+
+  const { lineTotals, totalAmount } = calculateCartTotals(
+    snapshots.map((s) => ({ unitPrice: s.unitPriceSnapshot, quantity: s.quantity }))
+  );
+  const payment = calculatePaymentChange(totalAmount, input.paidAmount, input.paymentMethod);
+
+  const txId = doc(collection(getFs(), 'transactions')).id;
+  const now = Date.now();
+  const items: TransactionItemRecord[] = snapshots.map((snap, idx) => ({
+    id: `${txId}_${idx}`,
+    transactionId: txId,
+    menuItemId: snap.menuItemId,
+    categoryNameSnapshot: snap.categoryNameSnapshot,
+    itemNameSnapshot: snap.itemNameSnapshot,
+    unitPriceSnapshot: snap.unitPriceSnapshot,
+    quantity: snap.quantity,
+    lineTotal: lineTotals[idx],
+  }));
+
+  const record: Omit<TransactionRecord, 'invoiceNumber'> = {
+    id: txId,
+    dailyBookId: book.id,
+    createdByUserId: actor.userId,
+    createdByName: actor.name,
+    status: 'paid',
+    paymentMethod: input.paymentMethod,
+    totalAmount,
+    paidAmount: payment.paidAmount,
+    changeAmount: payment.changeAmount,
+    notes: input.notes ?? null,
+    createdAtMs: now,
+    cancelledAtMs: null,
+    cancelledByUserId: null,
+    cancelReason: null,
+    items,
+  };
+
+  const updatedBook = await runTransaction(getFs(), async (tx) => {
+    const counterRef = doc(getFs(), 'system_meta', `invoice_${book.id}`);
+    const counterDoc = await tx.get(counterRef);
+    const seq = (counterDoc.exists() ? (counterDoc.data()!.seq as number) : 0) + 1;
+    tx.set(counterRef, { seq });
+    const invoiceNumber = formatInvoiceNumber(book.bookDate, seq);
+    tx.set(doc(getFs(), 'transactions', txId), { ...record, invoiceNumber });
+    for (const item of items) {
+      tx.set(doc(getFs(), 'transaction_items', item.id), item);
+    }
+    return invoiceNumber;
+  });
+
+  await recalculateBook(book);
+  await writeAuditLog(actor, 'CREATE_TRANSACTION', 'Transaction', txId, null, {
+    invoiceNumber: updatedBook,
+    totalAmount,
+    paymentMethod: input.paymentMethod,
+  });
+
+  return { ...record, invoiceNumber: updatedBook, items };
+}
+
+export async function cancelTransaction(
+  actor: SessionUser,
+  transactionId: string,
+  cancelReason: string
+): Promise<void> {
+  assertOwner(actor);
+  const reason = cancelReason.trim();
+  if (!reason) throw new ClientLedgerError('Alasan pembatalan wajib diisi.');
+
+  const trxRef = doc(getFs(), 'transactions', transactionId);
+  const trxDoc = await getDoc(trxRef);
+  if (!trxDoc.exists()) throw new ClientLedgerError('Transaksi tidak ditemukan.');
+  const trx = trxDoc.data() as TransactionRecord;
+  if (trx.status === 'cancelled') {
+    throw new ClientLedgerError('Transaksi sudah dibatalkan sebelumnya.');
+  }
+
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === trx.dailyBookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  if (book.status === 'closed') {
+    throw new ClientLedgerError(
+      'Buku hari ini sudah ditutup. Hubungi Owner jika perlu membuka kembali buku.'
+    );
+  }
+
+  await setDoc(trxRef, {
+    ...trx,
+    status: 'cancelled',
+    cancelledAtMs: Date.now(),
+    cancelledByUserId: actor.userId,
+    cancelReason: reason,
+  });
+  await recalculateBook(book);
+  await writeAuditLog(
+    actor,
+    'CANCEL_TRANSACTION',
+    'Transaction',
+    transactionId,
+    { status: 'paid', totalAmount: trx.totalAmount },
+    { status: 'cancelled', cancelReason: reason }
+  );
+}
+
+// ---------- Kas ----------
+
+export async function recordCashMovement(
+  actor: SessionUser,
+  input: {
+    bookId: string;
+    type: 'cash_in' | 'cash_out';
+    source: 'cash_drawer' | 'qris_bank';
+    category: CashMovementRecord['category'];
+    amount: number;
+    notes: string;
+  }
+): Promise<CashMovementRecord> {
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === input.bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  if (book.status === 'closed') {
+    throw new ClientLedgerError('Buku hari ini sudah ditutup.');
+  }
+  assertInt(input.amount, 'Nominal kas');
+  if (input.amount <= 0) {
+    throw new ClientLedgerError('Nominal kas harus lebih dari 0.');
+  }
+  const notes = input.notes.trim();
+  if (!notes) throw new ClientLedgerError('Keterangan kas wajib diisi.');
+
+  const movement: CashMovementRecord = {
+    id: doc(collection(getFs(), 'cash_movements')).id,
+    dailyBookId: book.id,
+    type: input.type,
+    source: input.source,
+    category: input.category,
+    amount: input.amount,
+    notes,
+    createdByUserId: actor.userId,
+    createdByName: actor.name,
+    createdAtMs: Date.now(),
+  };
+  await setDoc(doc(getFs(), 'cash_movements', movement.id), movement);
+  await recalculateBook(book);
+  await writeAuditLog(
+    actor,
+    'CREATE_CASH_MOVEMENT',
+    'CashMovement',
+    movement.id,
+    null,
+    movement
+  );
+  return movement;
+}
+
+export async function listCashMovements(bookId: string): Promise<CashMovementRecord[]> {
+  const snap = await getDocs(
+    query(
+      collection(getFs(), 'cash_movements'),
+      where('dailyBookId', '==', bookId)
+    )
+  );
+  return snap.docs
+    .map((d) => d.data() as CashMovementRecord)
+    .sort((a, b) => a.createdAtMs - b.createdAtMs);
+}
+
+// ---------- Tutup / buka buku ----------
+
+export async function closeDailyBook(
+  actor: SessionUser,
+  input: {
+    bookId: string;
+    actualCashCounted: number;
+    actualQrisCounted: number;
+    closingNotes?: string;
+  }
+): Promise<DailyBookRecord> {
+  assertInt(input.actualCashCounted, 'Uang tunai dihitung');
+  assertInt(input.actualQrisCounted, 'Uang QRIS dihitung');
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === input.bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  if (book.status === 'closed') {
+    throw new ClientLedgerError('Buku hari ini sudah ditutup.');
+  }
+
+  const agg = await computeBookAggregates(book.id);
+  const recon = calculateDailyBookReconciliation({
+    openingCashAmount: book.openingCashAmount,
+    ...agg,
+    actualCashCounted: input.actualCashCounted,
+    actualQrisCounted: input.actualQrisCounted,
+  });
+
+  const notes = input.closingNotes?.trim() || null;
+  if (recon.hasDiscrepancy && !notes) {
+    throw new ClientLedgerError(
+      'Wajib mengisi catatan penjelasan karena terdapat selisih uang.'
+    );
+  }
+
+  const updated: DailyBookRecord = {
+    ...book,
+    status: 'closed',
+    closedByUserId: actor.userId,
+    closedAtMs: Date.now(),
+    expectedCashAmount: recon.expectedCashAmount,
+    actualCashCounted: input.actualCashCounted,
+    cashDifference: recon.cashDifference,
+    expectedQrisAmount: recon.expectedQrisAmount,
+    actualQrisCounted: input.actualQrisCounted,
+    qrisDifference: recon.qrisDifference,
+    totalSalesAmount: recon.totalSalesAmount,
+    totalExpenseAmount: recon.totalExpenseAmount,
+    netIncomeAmount: recon.netIncomeAmount,
+    closingNotes: notes,
+  };
+  await saveDailyBook(updated);
+  await writeAuditLog(actor, 'CLOSE_BOOK', 'DailyBook', book.id, { status: 'open' }, {
+    status: 'closed',
+    cashDifference: recon.cashDifference,
+    qrisDifference: recon.qrisDifference,
+    netIncomeAmount: recon.netIncomeAmount,
+    closingNotes: notes,
+  });
+  return updated;
+}
+
+export async function reopenDailyBook(
+  actor: SessionUser,
+  bookId: string,
+  reason: string
+): Promise<DailyBookRecord> {
+  assertOwner(actor);
+  const trimmed = reason.trim();
+  if (!trimmed) throw new ClientLedgerError('Alasan pembukaan kembali buku wajib diisi.');
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  const updated: DailyBookRecord = { ...book, status: 'open' };
+  await saveDailyBook(updated);
+  await writeAuditLog(actor, 'REOPEN_BOOK', 'DailyBook', bookId, { status: 'closed' }, {
+    status: 'open',
+    reason: trimmed,
+  });
+  return updated;
+}
+
+// ---------- Laporan ----------
+
+export async function listTransactions(bookId: string): Promise<TransactionRecord[]> {
+  const [txSnap, itemSnap] = await Promise.all([
+    getDocs(query(collection(getFs(), 'transactions'), where('dailyBookId', '==', bookId))),
+    getDocs(query(collection(getFs(), 'transaction_items'), where('dailyBookId', '==', bookId))),
+  ]);
+  const itemsByTx = new Map<string, TransactionItemRecord[]>();
+  for (const d of itemSnap.docs) {
+    const item = d.data() as TransactionItemRecord;
+    const list = itemsByTx.get(item.transactionId) ?? [];
+    list.push(item);
+    itemsByTx.set(item.transactionId, list);
+  }
+  return txSnap.docs
+    .map((d) => {
+      const t = d.data() as TransactionRecord;
+      return {
+        ...t,
+        items: (itemsByTx.get(t.id) ?? []).sort(
+          (a, b) => a.itemNameSnapshot.localeCompare(b.itemNameSnapshot)
+        ),
+      };
+    })
+    .sort((a, b) => a.createdAtMs - b.createdAtMs);
+}
+
+export async function getMenuSalesReport(
+  bookId: string
+): Promise<Array<{ menuItemId: string; itemName: string; categoryName: string; quantitySold: number; totalRevenue: number }>> {
+  const paidTx = (await listTransactions(bookId)).filter((t) => t.status === 'paid');
+  const map = new Map<string, { menuItemId: string; itemName: string; categoryName: string; quantitySold: number; totalRevenue: number }>();
+  for (const tx of paidTx) {
+    for (const item of tx.items) {
+      const existing = map.get(item.menuItemId);
+      if (existing) {
+        existing.quantitySold += item.quantity;
+        existing.totalRevenue += item.lineTotal;
+      } else {
+        map.set(item.menuItemId, {
+          menuItemId: item.menuItemId,
+          itemName: item.itemNameSnapshot,
+          categoryName: item.categoryNameSnapshot,
+          quantitySold: item.quantity,
+          totalRevenue: item.lineTotal,
+        });
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.totalRevenue - a.totalRevenue);
+}
+
+// ---------- Store settings & audit ----------
+
+export async function getStoreSettings(): Promise<StoreSettingsRecord> {
+  const d = await getDoc(doc(getFs(), 'store_settings', 'default'));
+  if (d.exists()) return d.data() as StoreSettingsRecord;
+  return {
+    storeName: 'Warung Mak Enot',
+    qrisMerchantName: 'WARUNG MAK ENOT',
+    qrisNmid: '',
+    qrisImageUrl: null,
+    updatedAtMs: null,
+    updatedByUserId: null,
+  };
+}
+
+export async function saveStoreSettings(
+  actor: SessionUser,
+  patch: Partial<StoreSettingsRecord>
+): Promise<StoreSettingsRecord> {
+  assertOwner(actor);
+  const before = await getStoreSettings();
+  const next: StoreSettingsRecord = {
+    ...before,
+    ...patch,
+    updatedAtMs: Date.now(),
+    updatedByUserId: actor.userId,
+  };
+  await setDoc(doc(getFs(), 'store_settings', 'default'), next);
+  await writeAuditLog(actor, 'UPDATE_STORE_QRIS', 'StoreSettings', 'default', before, next);
+  return next;
+}
+
+export async function writeAuditLog(
+  actor: SessionUser,
+  action: string,
+  entityType: string,
+  entityId: string,
+  beforeData: unknown,
+  afterData: unknown
+): Promise<void> {
+  const entry: AuditLogRecord = {
+    id: doc(collection(getFs(), 'audit_logs')).id,
+    actorUserId: actor.userId,
+    actorName: actor.name,
+    action,
+    entityType,
+    entityId,
+    beforeData: beforeData ? JSON.stringify(beforeData) : null,
+    afterData: afterData ? JSON.stringify(afterData) : null,
+    createdAtMs: Date.now(),
+  };
+  await setDoc(doc(getFs(), 'audit_logs', entry.id), entry);
+}
+
+export async function listAuditLogs(): Promise<AuditLogRecord[]> {
+  const snap = await getDocs(
+    query(collection(getFs(), 'audit_logs'), orderBy('createdAtMs', 'desc'), fsLimit(300))
+  );
+  return snap.docs.map((d) => d.data() as AuditLogRecord);
+}

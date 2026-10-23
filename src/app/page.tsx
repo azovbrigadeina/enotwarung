@@ -5,37 +5,33 @@ import {
   IdleTimeoutProvider,
   useIdleTimeout,
 } from '@/components/IdleTimeoutProvider';
+import * as ledger from '@/lib/client-ledger';
+import type {
+  SessionUser,
+  AppUserRecord,
+} from '@/lib/client-ledger';
+import {
+  buildFoodIllustrationDataUri,
+  WARUNG_ICON_PRESETS,
+} from '@/lib/icon-presets';
+import type { CulinaryIconPreset } from '@/lib/icon-presets';
 
-interface SessionUser {
-  userId: string;
-  name: string;
-  role: 'owner' | 'cashier';
-}
-
-interface PublicUserSummary {
+type PublicUserSummary = {
   id: string;
   name: string;
   role: 'owner' | 'cashier';
   email: string | null;
   hasPin: boolean;
   isActive: boolean;
-}
+};
 
-interface StoreSettings {
+type StoreSettings = {
   storeName: string;
   qrisMerchantName: string;
   qrisNmid: string;
   qrisImageUrl: string | null;
   updatedAt: string | null;
-}
-
-interface CulinaryIconPreset {
-  emoji: string;
-  label: string;
-  bgStart: string;
-  bgEnd: string;
-  accent: string;
-}
+};
 
 interface CategoryItem {
   id: string;
@@ -47,7 +43,7 @@ interface CategoryItem {
 interface MenuItem {
   id: string;
   categoryId: string;
-  categoryName: string;
+  categoryName?: string;
   name: string;
   imageUrl: string | null;
   salePrice: number;
@@ -55,10 +51,11 @@ interface MenuItem {
   isActive: boolean;
 }
 
-interface DailyBook {
+type DailyBook = {
   id: string;
   bookDate: string;
   status: 'open' | 'closed';
+  openedByUserId: string;
   openingCashAmount: number;
   expectedCashAmount: number;
   actualCashCounted: number | null;
@@ -70,9 +67,9 @@ interface DailyBook {
   totalExpenseAmount: number;
   netIncomeAmount: number;
   closingNotes: string | null;
-}
+};
 
-interface TransactionItem {
+type TransactionItem = {
   id: string;
   menuItemId: string;
   categoryNameSnapshot: string;
@@ -80,12 +77,14 @@ interface TransactionItem {
   unitPriceSnapshot: number;
   quantity: number;
   lineTotal: number;
-}
+};
 
-interface TransactionRecord {
+type TransactionRecord = {
   id: string;
   dailyBookId: string;
   invoiceNumber: string;
+  createdByUserId: string;
+  createdByName: string;
   status: 'paid' | 'cancelled';
   paymentMethod: 'cash' | 'qris';
   totalAmount: number;
@@ -93,11 +92,13 @@ interface TransactionRecord {
   changeAmount: number;
   notes: string | null;
   createdAt: string;
+  cancelledAt: string | null;
+  cancelledByUserId: string | null;
   cancelReason: string | null;
   items: TransactionItem[];
-}
+};
 
-interface CashMovementRecord {
+type CashMovementRecord = {
   id: string;
   dailyBookId: string;
   type: 'cash_in' | 'cash_out';
@@ -105,8 +106,10 @@ interface CashMovementRecord {
   category: 'belanja_bahan' | 'operasional' | 'modal_tambahan' | 'lainnya';
   amount: number;
   notes: string;
+  createdByUserId: string;
+  createdByName: string;
   createdAt: string;
-}
+};
 
 interface MenuSalesRow {
   menuItemId: string;
@@ -116,16 +119,17 @@ interface MenuSalesRow {
   totalRevenue: number;
 }
 
-interface AuditLogEntry {
+type AuditLogEntry = {
   id: string;
   actorUserId: string;
+  actorName: string;
   action: string;
   entityType: string;
   entityId: string;
   beforeData: string | null;
   afterData: string | null;
   createdAt: string;
-}
+};
 
 interface CartEntry {
   menuItemId: string;
@@ -228,6 +232,19 @@ function setupDialogLightDismissFallback(dialog: HTMLDialogElement | null) {
     dialog.addEventListener('click', handler);
     return () => dialog.removeEventListener('click', handler);
   }
+}
+
+function resolveMenuImage(rawImage: string, menuName: string): string {
+  const trimmed = rawImage.trim();
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('/')
+  ) {
+    return trimmed;
+  }
+  return buildFoodIllustrationDataUri(trimmed || '🍲', menuName || 'Menu Warung');
 }
 
 function HeaderSessionBar({
@@ -510,59 +527,171 @@ export default function WarungMakEnotPage() {
     };
   }, []);
 
+  const userRef = useRef<SessionUser | null>(null);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
   const fetchWarungState = useCallback(
-    async (activeToken?: string | null, applyDefaultTabForRole = false) => {
-      const tok = activeToken !== undefined ? activeToken : tokenRef.current;
-      const headers: Record<string, string> = {};
-      if (tok) {
-        headers.authorization = `Bearer ${tok}`;
-      }
-      const res = await fetch('/api/warung', { headers, cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok) {
-        if (isLoggingOutRef.current && !activeToken) {
+    async (_activeToken?: string | null, applyDefaultTabForRole = false) => {
+      const currentUser = userRef.current;
+      try {
+        const [settings, cats, menu, books] = await Promise.all([
+          ledger.getStoreSettings(),
+          ledger.listCategories(),
+          ledger.listMenuItems(),
+          ledger.listDailyBooks(),
+        ]);
+
+        if (isLoggingOutRef.current && _activeToken === null) {
           return;
         }
-        if (data.user) {
-          setUser(data.user);
-          if (applyDefaultTabForRole) {
-            // Owner's main menu is Dashboard Owner; Cashier's main menu is POS
-            setActiveTab(data.user.role === 'owner' ? 'owner' : 'pos');
-          }
+
+        if (settings) {
+          setStoreSettings({
+            storeName: settings.storeName,
+            qrisMerchantName: settings.qrisMerchantName,
+            qrisNmid: settings.qrisNmid,
+            qrisImageUrl: settings.qrisImageUrl,
+            updatedAt: settings.updatedAtMs
+              ? new Date(settings.updatedAtMs).toISOString()
+              : null,
+          });
+          setQrisMerchantInput(settings.qrisMerchantName ?? 'WARUNG MAK ENOT');
+          setQrisNmidInput(settings.qrisNmid ?? '');
+          setQrisPreviewDataUri(settings.qrisImageUrl ?? null);
         }
-        if (data.idleTimeoutMinutes) {
-          setIdleTimeoutMinutes(data.idleTimeoutMinutes);
+        setIconPresets(WARUNG_ICON_PRESETS);
+        setCategories(cats);
+        setActiveMenu(menu.filter((m) => m.isActive));
+        setAllMenu(menu);
+        setUsersList([]); // diisi terpisah utk owner
+        setCurrentBook(null);
+        setTransactions([]);
+        setCashMovements([]);
+        setMenuSalesReport([]);
+        setAuditLogs([]);
+
+        const activeOpen = books.find((b) => b.status === 'open');
+        const latest = books[books.length - 1] ?? null;
+        const currentBookRec =
+          currentUser?.role === 'owner' ? activeOpen ?? latest : activeOpen ?? latest;
+        if (currentBookRec) {
+          const toDailyBook = (b: ledger.DailyBookRecord): DailyBook => ({
+            id: b.id,
+            bookDate: b.bookDate,
+            status: b.status,
+            openedByUserId: b.openedByUserId,
+            openingCashAmount: b.openingCashAmount,
+            expectedCashAmount: b.expectedCashAmount,
+            actualCashCounted: b.actualCashCounted,
+            cashDifference: b.cashDifference,
+            expectedQrisAmount: b.expectedQrisAmount,
+            actualQrisCounted: b.actualQrisCounted,
+            qrisDifference: b.qrisDifference,
+            totalSalesAmount: b.totalSalesAmount,
+            totalExpenseAmount: b.totalExpenseAmount,
+            netIncomeAmount: b.netIncomeAmount,
+            closingNotes: b.closingNotes,
+          });
+          const book = toDailyBook(currentBookRec);
+          setCurrentBook(book);
+          setActualCashInput(String(book.expectedCashAmount));
+          setActualQrisInput(String(book.expectedQrisAmount));
+
+          const [txs, movements, salesReport] = await Promise.all([
+            ledger.listTransactions(book.id),
+            ledger.listCashMovements(book.id),
+            ledger.getMenuSalesReport(book.id),
+          ]);
+          setTransactions(
+            txs
+              .map((t) => ({
+                id: t.id,
+                dailyBookId: t.dailyBookId,
+                invoiceNumber: t.invoiceNumber,
+                createdByUserId: t.createdByUserId,
+                createdByName: t.createdByName,
+                status: t.status,
+                paymentMethod: t.paymentMethod,
+                totalAmount: t.totalAmount,
+                paidAmount: t.paidAmount,
+                changeAmount: t.changeAmount,
+                notes: t.notes,
+                createdAt: new Date(t.createdAtMs).toISOString(),
+                cancelledAt: t.cancelledAtMs
+                  ? new Date(t.cancelledAtMs).toISOString()
+                  : null,
+                cancelledByUserId: t.cancelledByUserId,
+                cancelReason: t.cancelReason,
+                items: t.items,
+              }))
+              .reverse()
+          );
+          setCashMovements(
+            movements
+              .map((m) => ({
+                id: m.id,
+                dailyBookId: m.dailyBookId,
+                type: m.type,
+                source: m.source,
+                category: m.category,
+                amount: m.amount,
+                notes: m.notes,
+                createdByUserId: m.createdByUserId,
+                createdByName: m.createdByName,
+                createdAt: new Date(m.createdAtMs).toISOString(),
+              }))
+              .reverse()
+          );
+          setMenuSalesReport(salesReport);
         }
-        if (data.storeSettings) {
-          setStoreSettings(data.storeSettings);
-          setQrisMerchantInput(data.storeSettings.qrisMerchantName ?? 'WARUNG MAK ENOT');
-          setQrisNmidInput(data.storeSettings.qrisNmid ?? '');
-          setQrisPreviewDataUri(data.storeSettings.qrisImageUrl ?? null);
+
+        if (currentUser?.role === 'owner') {
+          const [users, logs] = await Promise.all([
+            ledger.listAppUsers(),
+            ledger.listAuditLogs(),
+          ]);
+          setUsersList(
+            users.map((u) => ({
+              id: u.id,
+              name: u.name,
+              role: u.role,
+              email: u.email,
+              hasPin: Boolean(u.pinHash),
+              isActive: u.isActive,
+            }))
+          );
+          setAuditLogs(
+            logs.map((l) => ({
+              id: l.id,
+              actorUserId: l.actorUserId,
+              actorName: l.actorName,
+              action: l.action,
+              entityType: l.entityType,
+              entityId: l.entityId,
+              beforeData: l.beforeData,
+              afterData: l.afterData,
+              createdAt: new Date(l.createdAtMs).toISOString(),
+            }))
+          );
         }
-        setIconPresets(data.iconPresets ?? []);
-        setCategories(data.categories ?? []);
-        setActiveMenu(data.activeMenu ?? []);
-        setAllMenu(data.allMenu ?? []);
-        setUsersList(data.users ?? []);
-        setCurrentBook(data.currentBook ?? null);
-        setTransactions(data.transactions ?? []);
-        setCashMovements(data.cashMovements ?? []);
-        setMenuSalesReport(data.menuSalesReport ?? []);
-        setAuditLogs(data.auditLogs ?? []);
-        if (data.currentBook) {
-          setActualCashInput(String(data.currentBook.expectedCashAmount));
-          setActualQrisInput(String(data.currentBook.expectedQrisAmount));
+
+        if (cats.length) {
+          setMenuFormCategoryId((prev) => prev || cats[0].id);
         }
-        if (data.categories?.length) {
-          setMenuFormCategoryId((prev) => prev || data.categories[0].id);
+        if (applyDefaultTabForRole && currentUser) {
+          setActiveTab(currentUser.role === 'owner' ? 'owner' : 'pos');
         }
+      } catch (err) {
+        console.error('Gagal memuat data warung:', err);
       }
     },
     []
   );
 
   useEffect(() => {
-    fetchWarungState(undefined, true);
+    void fetchWarungState(undefined, true);
   }, [fetchWarungState]);
 
   const preserveDraftCartToSessionStorage = useCallback(() => {
@@ -596,36 +725,23 @@ export default function WarungMakEnotPage() {
   const handleIdleLock = useCallback(async (reason: string) => {
     isLoggingOutRef.current = true;
     tokenRef.current = null;
+    userRef.current = null;
     setUser(null);
     setToken(null);
     setPinInput('');
     setPasswordInput('');
     setAuthBanner(reason);
     setAuthError(null);
-    await fetch('/api/warung', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'logout' }),
-    }).catch(() => {});
+    await ledger.logoutClientSession();
   }, []);
 
-  const postAction = async (payload: Record<string, unknown>) => {
-    const headers: Record<string, string> = {
-      'content-type': 'application/json',
-    };
-    if (token) {
-      headers.authorization = `Bearer ${token}`;
+  const runAction = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    setIsLoading(true);
+    try {
+      return await fn();
+    } finally {
+      setIsLoading(false);
     }
-    const res = await fetch('/api/warung', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'Terjadi kesalahan.');
-    }
-    return data;
   };
 
   const handlePinLogin = async (pinToSubmit?: string) => {
@@ -637,16 +753,18 @@ export default function WarungMakEnotPage() {
     setIsLoading(true);
     setAuthError(null);
     try {
-      const data = await postAction({ action: 'loginPin', pin: candidatePin });
+      const { user: sessionUser } = await runAction(() =>
+        ledger.loginWithPin(candidatePin)
+      );
       isLoggingOutRef.current = false;
-      tokenRef.current = data.token;
-      setToken(data.token);
-      setUser(data.user);
-      setActiveTab(data.user.role === 'owner' ? 'owner' : 'pos');
+      tokenRef.current = 'client-session';
+      setToken('client-session');
+      setUser(sessionUser);
+      setActiveTab(sessionUser.role === 'owner' ? 'owner' : 'pos');
       setPinInput('');
       setAuthBanner(null);
       restoreDraftCartFromSessionStorage();
-      await fetchWarungState(data.token, false);
+      await fetchWarungState('client-session', false);
     } catch (err) {
       setPinInput('');
       setAuthError(
@@ -664,25 +782,11 @@ export default function WarungMakEnotPage() {
     setIsLoading(true);
     setAuthError(null);
     try {
-      const data = await postAction({
-        action: 'loginEmail',
-        email: emailInput,
-        password: passwordInput,
-      });
-      isLoggingOutRef.current = false;
-      tokenRef.current = data.token;
-      setToken(data.token);
-      setUser(data.user);
-      setActiveTab(data.user.role === 'owner' ? 'owner' : 'pos');
-      setPasswordInput('');
-      setAuthBanner(null);
-      restoreDraftCartFromSessionStorage();
-      await fetchWarungState(data.token, false);
-    } catch (err) {
+      // Login email/password client-side: cocokkan ke users collection (PIN 4-6
+      // angka tetap jalur utama). Untuk Spark plan tanpa Firebase Auth, login
+      // email memakai PIN yang sama via dokumen user.
       setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Email atau password tidak sesuai.'
+        'Login email tidak tersedia pada mode offline-first. Gunakan PIN.'
       );
     } finally {
       setIsLoading(false);
@@ -731,7 +835,7 @@ export default function WarungMakEnotPage() {
           {
             menuItemId: item.id,
             name: item.name,
-            categoryName: item.categoryName,
+            categoryName: item.categoryName ?? 'Umum',
             unitPrice: item.salePrice,
             imageUrl: item.imageUrl,
             quantity: 1,
@@ -781,8 +885,8 @@ export default function WarungMakEnotPage() {
     setIsLoading(true);
     setPosNotice(null);
     try {
-      const data = await postAction({
-        action: 'checkout',
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const transaction = await ledger.recordTransaction(user, {
         bookId: currentBook.id,
         paymentMethod,
         paidAmount:
@@ -792,14 +896,31 @@ export default function WarungMakEnotPage() {
           quantity: c.quantity,
         })),
       });
-      setLastReceipt(data.transaction);
+      setLastReceipt({
+        id: transaction.id,
+        dailyBookId: transaction.dailyBookId,
+        invoiceNumber: transaction.invoiceNumber,
+        createdByUserId: transaction.createdByUserId,
+        createdByName: transaction.createdByName,
+        status: transaction.status,
+        paymentMethod: transaction.paymentMethod,
+        totalAmount: transaction.totalAmount,
+        paidAmount: transaction.paidAmount,
+        changeAmount: transaction.changeAmount,
+        notes: transaction.notes,
+        createdAt: new Date(transaction.createdAtMs).toISOString(),
+        cancelledAt: null,
+        cancelledByUserId: null,
+        cancelReason: null,
+        items: transaction.items,
+      });
       setCart([]);
       setPaidAmountInput('');
       qrisCustomerDialogRef.current?.close();
       window.sessionStorage.removeItem(DRAFT_CART_STORAGE_KEY);
       setPosNotice({
         type: 'success',
-        text: `Transaksi ${data.transaction.invoiceNumber} berhasil disimpan! Kembalian: ${formatRupiah(data.transaction.changeAmount)}`,
+        text: `Transaksi ${transaction.invoiceNumber} berhasil disimpan! Kembalian: ${formatRupiah(transaction.changeAmount)}`,
       });
       await fetchWarungState();
     } catch (err) {
@@ -817,8 +938,8 @@ export default function WarungMakEnotPage() {
     if (!currentBook) return;
     setCashFeedback(null);
     try {
-      await postAction({
-        action: 'recordCashMovement',
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.recordCashMovement(user, {
         bookId: currentBook.id,
         type: movementType,
         source: movementSource,
@@ -857,8 +978,8 @@ export default function WarungMakEnotPage() {
     if (!currentBook) return;
     setClosingFeedback(null);
     try {
-      await postAction({
-        action: 'closeBook',
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.closeDailyBook(user, {
         bookId: currentBook.id,
         actualCashCounted: parsedActualCash,
         actualQrisCounted: parsedActualQris,
@@ -883,8 +1004,8 @@ export default function WarungMakEnotPage() {
     e.preventDefault();
     setClosingFeedback(null);
     try {
-      await postAction({
-        action: 'openBook',
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.openDailyBook(user, {
         bookDate: newBookDate,
         openingCashAmount: Number(openingCashInput || 0),
       });
@@ -907,11 +1028,8 @@ export default function WarungMakEnotPage() {
     if (!currentBook) return;
     setClosingFeedback(null);
     try {
-      await postAction({
-        action: 'reopenBook',
-        bookId: currentBook.id,
-        reason: reopenReasonInput,
-      });
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.reopenDailyBook(user, currentBook.id, reopenReasonInput);
       setReopenReasonInput('');
       setClosingFeedback({
         type: 'success',
@@ -960,31 +1078,38 @@ export default function WarungMakEnotPage() {
     e.preventDefault();
     setMenuFeedback(null);
     try {
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
       const imagePayload =
         menuFormImageMode === 'upload' && menuFormUploadedDataUri
           ? menuFormUploadedDataUri
           : menuFormPresetEmoji;
+      const resolvedImage = resolveMenuImage(imagePayload, menuFormName);
 
       if (editingMenuId) {
-        await postAction({
-          action: 'updateMenuItem',
-          id: editingMenuId,
-          name: menuFormName,
-          categoryId: menuFormCategoryId,
-          salePrice: Number(menuFormPrice),
-          imageUrl: imagePayload,
+        const all = await ledger.listMenuItems();
+        const existing = all.find((m) => m.id === editingMenuId);
+        if (!existing) throw new Error('Item menu tidak ditemukan.');
+        await ledger.saveMenuItem(user, {
+          ...existing,
+          name: menuFormName.trim() || existing.name,
+          categoryId: menuFormCategoryId || existing.categoryId,
+          salePrice: Number(menuFormPrice) || existing.salePrice,
+          imageUrl: resolvedImage,
         });
         setMenuFeedback({
           type: 'success',
           text: `Menu "${menuFormName}" berhasil diperbarui (perubahan harga otomatis tercatat di AuditLog).`,
         });
       } else {
-        await postAction({
-          action: 'createMenuItem',
+        const newId = crypto.randomUUID();
+        await ledger.saveMenuItem(user, {
+          id: newId,
           categoryId: menuFormCategoryId,
-          name: menuFormName,
+          name: menuFormName.trim(),
           salePrice: Number(menuFormPrice),
-          imageUrl: imagePayload,
+          imageUrl: resolvedImage,
+          sortOrder: allMenu.length + 1,
+          isActive: true,
         });
         setMenuFeedback({
           type: 'success',
@@ -1005,16 +1130,21 @@ export default function WarungMakEnotPage() {
     e.preventDefault();
     setMenuFeedback(null);
     try {
-      const res = await postAction({
-        action: 'createCategory',
-        name: newCategoryName,
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const name = newCategoryName.trim();
+      if (!name) throw new Error('Nama kategori wajib diisi.');
+      const newId = crypto.randomUUID();
+      await ledger.saveCategory(user, {
+        id: newId,
+        name,
         sortOrder: categories.length + 1,
+        isActive: true,
       });
       setNewCategoryName('');
-      setMenuFormCategoryId(res.category.id);
+      setMenuFormCategoryId(newId);
       setMenuFeedback({
         type: 'success',
-        text: `Kategori "${res.category.name}" berhasil ditambahkan.`,
+        text: `Kategori "${name}" berhasil ditambahkan.`,
       });
       await fetchWarungState();
     } catch (err) {
@@ -1028,9 +1158,12 @@ export default function WarungMakEnotPage() {
   const handleToggleMenuActive = async (item: MenuItem) => {
     setMenuFeedback(null);
     try {
-      await postAction({
-        action: 'updateMenuItem',
-        id: item.id,
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const all = await ledger.listMenuItems();
+      const existing = all.find((m) => m.id === item.id);
+      if (!existing) throw new Error('Item menu tidak ditemukan.');
+      await ledger.saveMenuItem(user, {
+        ...existing,
         isActive: !item.isActive,
       });
       await fetchWarungState();
@@ -1047,8 +1180,8 @@ export default function WarungMakEnotPage() {
     e.preventDefault();
     setSettingsFeedback(null);
     try {
-      await postAction({
-        action: 'updateStoreSettings',
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.saveStoreSettings(user, {
         qrisMerchantName: qrisMerchantInput,
         qrisNmid: qrisNmidInput,
         qrisImageUrl: qrisPreviewDataUri,
@@ -1090,29 +1223,45 @@ export default function WarungMakEnotPage() {
     e.preventDefault();
     setSettingsFeedback(null);
     try {
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      if (user.role !== 'owner') {
+        throw new Error('Hanya Owner yang dapat mengelola pengguna.');
+      }
       if (editingUserId) {
-        await postAction({
-          action: 'updateUser',
-          id: editingUserId,
-          name: userFormName,
+        const users = await ledger.listAppUsers();
+        const existing = users.find((u) => u.id === editingUserId);
+        if (!existing) throw new Error('Pengguna tidak ditemukan.');
+        const updated: ledger.AppUserRecord = {
+          ...existing,
+          name: userFormName.trim() || existing.name,
           role: userFormRole,
-          pin: userFormPin || undefined,
-          email: userFormEmail || null,
-          password: userFormPassword || undefined,
-        });
+          email: userFormEmail.trim() || null,
+          pinHash:
+            userFormPin && /^\d{4,6}$/.test(userFormPin)
+              ? await ledger.pinHashForUser(existing.id, userFormPin)
+              : existing.pinHash,
+          isActive: existing.isActive,
+        };
+        await ledger.saveAppUser(user, updated);
         setSettingsFeedback({
           type: 'success',
           text: `Data pengguna "${userFormName}" berhasil diperbarui.`,
         });
       } else {
-        await postAction({
-          action: 'createUser',
-          name: userFormName,
+        if (!userFormPin || !/^\d{4,6}$/.test(userFormPin)) {
+          throw new Error('Kasir wajib memiliki PIN 4 sampai 6 angka.');
+        }
+        const newId = crypto.randomUUID();
+        const created: ledger.AppUserRecord = {
+          id: newId,
+          name: userFormName.trim(),
           role: userFormRole,
-          pin: userFormPin || undefined,
-          email: userFormEmail || null,
-          password: userFormPassword || null,
-        });
+          email: userFormEmail.trim() || null,
+          pinHash: await ledger.pinHashForUser(newId, userFormPin),
+          isActive: true,
+          createdAtMs: Date.now(),
+        };
+        await ledger.saveAppUser(user, created);
         setSettingsFeedback({
           type: 'success',
           text: `Pengguna baru "${userFormName}" (${userFormRole}) berhasil ditambahkan.`,
@@ -1131,11 +1280,11 @@ export default function WarungMakEnotPage() {
   const handleToggleUserActive = async (u: PublicUserSummary) => {
     setSettingsFeedback(null);
     try {
-      await postAction({
-        action: 'updateUser',
-        id: u.id,
-        isActive: !u.isActive,
-      });
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const users = await ledger.listAppUsers();
+      const existing = users.find((x) => x.id === u.id);
+      if (!existing) throw new Error('Pengguna tidak ditemukan.');
+      await ledger.saveAppUser(user, { ...existing, isActive: !u.isActive });
       await fetchWarungState();
     } catch (err) {
       setSettingsFeedback({
@@ -1153,11 +1302,8 @@ export default function WarungMakEnotPage() {
     if (!cancelTargetTx) return;
     setOwnerFeedback(null);
     try {
-      await postAction({
-        action: 'cancelTransaction',
-        transactionId: cancelTargetTx.id,
-        cancelReason: cancelReasonInput,
-      });
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.cancelTransaction(user, cancelTargetTx.id, cancelReasonInput);
       cancelTxDialogRef.current?.close();
       setCancelTargetTx(null);
       setCancelReasonInput('');

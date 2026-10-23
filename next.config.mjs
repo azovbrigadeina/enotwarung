@@ -2,7 +2,8 @@
 const nextConfig = {
   reactStrictMode: true,
   devIndicators: false,
-  output: 'standalone',
+  output: 'export',
+  images: { unoptimized: true },
 };
 
 export default nextConfig;

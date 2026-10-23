@@ -1,15 +1,15 @@
 // tests/domain/idle-timer.test.ts
 import { describe, expect, it } from 'vitest';
-import { IdleSessionGuard } from '@/domain/auth/idle-timer';
+import { IdleSessionGuard } from '@/domain/idle-timer';
 
-describe('IdleSessionGuard (Auto-Logout Kasir)', () => {
-  it('expires after 3 minutes (180,000 ms) of inactivity and resets on activity', () => {
-    const guard = new IdleSessionGuard(3 * 60 * 1000, 1_000_000);
-    expect(guard.checkExpired(1_100_000)).toBe(false);
-    expect(guard.checkExpired(1_180_001)).toBe(true);
-
-    guard.recordActivity(1_150_000);
-    expect(guard.checkExpired(1_300_000)).toBe(false);
-    expect(guard.checkExpired(1_330_001)).toBe(true);
+describe('idle-timer', () => {
+  it('expires after timeout and reports remaining time', () => {
+    const guard = new IdleSessionGuard(3000, 0);
+    expect(guard.checkExpired(2999)).toBe(false);
+    expect(guard.checkExpired(3001)).toBe(true);
+    expect(guard.getRemainingMs(1000)).toBe(2000);
+    guard.recordActivity(2500);
+    expect(guard.checkExpired(4000)).toBe(false);
+    expect(guard.checkExpired(5501)).toBe(true);
   });
 });
