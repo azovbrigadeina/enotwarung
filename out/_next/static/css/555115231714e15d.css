@@ -1,1 +1,0 @@
-@media print{body.printing-receipt>:not(#print-area){display:none!important}body.printing-receipt #print-area{display:block!important;position:static!important;font-family:ui-monospace,monospace;color:#000!important}}

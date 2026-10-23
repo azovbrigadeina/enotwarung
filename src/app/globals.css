@@ -1,3 +1,170 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-primary: #2563EB;
+  --brand-terracotta: #EA580C;
+  --brand-success: #16A34A;
+  --brand-warning: #D97706;
+  --brand-danger: #DC2626;
+  --brand-bg: #F8FAFC;
+  --brand-surface: #FFFFFF;
+  --brand-border: #E2E8F0;
+  --brand-text: #0F172A;
+  --brand-muted: #475569;
+}
+
+html,
+body {
+  background-color: var(--brand-bg);
+  color: var(--brand-text);
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.touch-target {
+  min-width: 48px;
+  min-height: 48px;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 100ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.touch-target:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.menu-card-media {
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Container queries optimized for 6-inch+ Android portrait (360px-430px) & landscape (740px+) */
+.pos-catalog-container {
+  container-type: inline-size;
+}
+
+.pos-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+@media (min-width: 640px) {
+  .pos-menu-grid {
+    gap: 0.875rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .pos-menu-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@supports (container-type: inline-size) {
+  @container (max-width: 499px) {
+    .pos-menu-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (min-width: 500px) {
+    .pos-menu-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+}
+
+/* Native modal dialog backdrop (modern-web-guidance: light-dismiss-a-dialog) */
+dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+/* User-invalid form feedback (modern-web-guidance: required-field-feedback) */
+.field-error-msg {
+  display: none;
+  color: #DC2626;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+
+input:user-invalid,
+textarea:user-invalid,
+select:user-invalid,
+input.user-invalid-fallback,
+textarea.user-invalid-fallback,
+select.user-invalid-fallback {
+  border-color: #DC2626 !important;
+  background-color: #FEF2F2 !important;
+}
+
+input:user-invalid + .field-error-msg,
+textarea:user-invalid + .field-error-msg,
+select:user-invalid + .field-error-msg,
+input.user-invalid-fallback + .field-error-msg,
+textarea.user-invalid-fallback + .field-error-msg,
+select.user-invalid-fallback + .field-error-msg {
+  display: block;
+}
+
+input:required:user-valid,
+textarea:required:user-valid {
+  border-color: #16A34A;
+}
+
+/* Hide Next.js floating 'N' dev indicator badge so it never covers the bottom mobile POS bar */
+nextjs-portal,
+[data-nextjs-toast],
+[data-nextjs-dialog-overlay],
+#__next-build-watcher {
+  display: none !important;
+}
+
+/* Print: hanya struk yang tercetak */
+@media print {
+  body.printing-receipt > div:not(#receipt-print-root) {
+    display: none !important;
+  }
+  body.printing-receipt #receipt-print-root {
+    position: absolute !important;
+    inset: 0 !important;
+    background: white !important;
+  }
+  body.printing-receipt dialog#receipt-dialog {
+    position: static !important;
+    border: none !important;
+    box-shadow: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    padding: 0 !important;
+  }
+  body.printing-receipt .no-print {
+    display: none !important;
+  }
+}
+
 /* Print: hanya struk yang tercetak.
    Isi struk diklon ke #print-area sebelum window.print()
    (lihat handlePrintReceipt di page.tsx). */
