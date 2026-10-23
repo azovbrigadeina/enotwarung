@@ -774,27 +774,36 @@ export async function reopenDailyBook(
 // ---------- Laporan ----------
 
 export async function listTransactions(bookId: string): Promise<TransactionRecord[]> {
-  const [txSnap, itemSnap] = await Promise.all([
-    getDocs(query(collection(getFs(), 'transactions'), where('dailyBookId', '==', bookId))),
-    getDocs(query(collection(getFs(), 'transaction_items'), where('dailyBookId', '==', bookId))),
-  ]);
+  const txSnap = await getDocs(
+    query(collection(getFs(), 'transactions'), where('dailyBookId', '==', bookId))
+  );
+  const txRecords = txSnap.docs.map((d) => d.data() as TransactionRecord);
+  // transaction_items tidak menyimpan dailyBookId; ambil items per-transaksi
+  // via where transactionId in [..] (chunk 10 sesuai limit 'in' Firestore).
   const itemsByTx = new Map<string, TransactionItemRecord[]>();
-  for (const d of itemSnap.docs) {
-    const item = d.data() as TransactionItemRecord;
-    const list = itemsByTx.get(item.transactionId) ?? [];
-    list.push(item);
-    itemsByTx.set(item.transactionId, list);
+  const txIds = txRecords.map((t) => t.id);
+  for (let i = 0; i < txIds.length; i += 10) {
+    const chunk = txIds.slice(i, i + 10);
+    const itemSnap = await getDocs(
+      query(
+        collection(getFs(), 'transaction_items'),
+        where('transactionId', 'in', chunk)
+      )
+    );
+    for (const d of itemSnap.docs) {
+      const item = d.data() as TransactionItemRecord;
+      const list = itemsByTx.get(item.transactionId) ?? [];
+      list.push(item);
+      itemsByTx.set(item.transactionId, list);
+    }
   }
-  return txSnap.docs
-    .map((d) => {
-      const t = d.data() as TransactionRecord;
-      return {
-        ...t,
-        items: (itemsByTx.get(t.id) ?? []).sort(
-          (a, b) => a.itemNameSnapshot.localeCompare(b.itemNameSnapshot)
-        ),
-      };
-    })
+  return txRecords
+    .map((t) => ({
+      ...t,
+      items: (itemsByTx.get(t.id) ?? []).sort(
+        (a, b) => a.itemNameSnapshot.localeCompare(b.itemNameSnapshot)
+      ),
+    }))
     .sort((a, b) => a.createdAtMs - b.createdAtMs);
 }
 

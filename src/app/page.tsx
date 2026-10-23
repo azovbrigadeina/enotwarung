@@ -1963,8 +1963,8 @@ export default function WarungMakEnotPage() {
                           onClick={() => setPaidAmountInput(String(cartTotal))}
                           className={`touch-target rounded-xl border px-2 py-2 text-xs font-extrabold ${
                             effectivePaidAmount === cartTotal && cartTotal > 0
-                              ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
-                              : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:bg-blue-50'
+                              ? 'border-[#16A34A] bg-emerald-50 text-[#16A34A] ring-2 ring-[#16A34A]/30'
+                              : 'border-dashed border-[#16A34A] bg-emerald-50/40 text-[#16A34A] hover:bg-emerald-50'
                           }`}
                         >
                           Uang Pas
