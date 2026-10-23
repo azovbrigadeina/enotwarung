@@ -915,7 +915,7 @@ export default function WarungMakEnotPage() {
           quantity: c.quantity,
         })),
       });
-      setLastReceipt({
+      const receiptRecord: TransactionRecord = {
         id: transaction.id,
         dailyBookId: transaction.dailyBookId,
         invoiceNumber: transaction.invoiceNumber,
@@ -932,7 +932,8 @@ export default function WarungMakEnotPage() {
         cancelledByUserId: null,
         cancelReason: null,
         items: transaction.items,
-      });
+      };
+      setLastReceipt(receiptRecord);
       setCart([]);
       setPaidAmountInput('');
       qrisCustomerDialogRef.current?.close();
@@ -942,6 +943,8 @@ export default function WarungMakEnotPage() {
         text: `Transaksi ${transaction.invoiceNumber} berhasil disimpan! Kembalian: ${formatRupiah(transaction.changeAmount)}`,
       });
       await fetchWarungState();
+      // Popup sukses: tampilkan struk berisi item yang dipesan + metode bayar
+      openReceipt(receiptRecord);
     } catch (err) {
       setPosNotice({
         type: 'error',
