@@ -68,20 +68,27 @@ service cloud.firestore {
       allow delete: if true; // app menghapus sesinya sendiri saat logout
     }
 
-    // ---- Buku harian ----
+    // ---- Buku harian (per shift) ----
+    // Siklus: open -> menunggu_konfirmasi -> closed.
+    // Hanya Owner yang boleh membuka shift baru & mengonfirmasi/menolak.
     match /daily_books/{bookId} {
       allow read: if true;
-      allow create: if sessionActive()
+      allow create: if isOwnerSession()
         && isMoneyOk(request.resource.data.openingCashAmount)
         && request.resource.data.status == 'open';
-      // Update: kasir hanya boleh mengubah buku yang masih open (mencatat
-      // transaksi/kas & menutup buku). Membuka kembali buku yang sudah closed
-      // wajib sesi Owner. Tanggal & modal awal tidak boleh diubah.
+      // Kasir boleh mengajukan tutup (open -> menunggu_konfirmasi).
+      // Selain itu hanya sesi Owner. Tanggal, modal awal, kasir pemegang
+      // shift, dan pembuka tidak boleh diubah.
       allow update: if sessionActive()
         && request.resource.data.bookDate == resource.data.bookDate
         && request.resource.data.openingCashAmount == resource.data.openingCashAmount
         && request.resource.data.openedByUserId == resource.data.openedByUserId
-        && (resource.data.status == 'open' || isOwnerSession());
+        && request.resource.data.cashierUserId == resource.data.cashierUserId
+        && (
+          (resource.data.status == 'open'
+            && request.resource.data.status == 'menunggu_konfirmasi')
+          || isOwnerSession()
+        );
       allow delete: if false;
     }
 

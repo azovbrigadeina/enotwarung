@@ -9,6 +9,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -48,15 +49,27 @@ export interface MenuItemRecord {
   isActive: boolean;
 }
 
+export type DailyBookStatus =
+  | 'menunggu_owner'
+  | 'open'
+  | 'menunggu_konfirmasi'
+  | 'closed';
+
 export interface DailyBookRecord {
   id: string;
   bookDate: string;
-  status: 'open' | 'closed';
+  shiftLabel: string;
+  cashierUserId: string;
+  cashierName: string;
+  status: DailyBookStatus;
   openedByUserId: string;
   openedAtMs: number;
   openingCashAmount: number;
   closedByUserId: string | null;
   closedAtMs: number | null;
+  submittedByUserId: string | null;
+  submittedAtMs: number | null;
+  rejectionReason: string | null;
   expectedCashAmount: number;
   actualCashCounted: number | null;
   cashDifference: number | null;
@@ -454,8 +467,15 @@ async function saveDailyBook(book: DailyBookRecord): Promise<void> {
 
 export async function openDailyBook(
   actor: SessionUser,
-  input: { bookDate: string; openingCashAmount: number }
+  input: {
+    bookDate: string;
+    openingCashAmount: number;
+    cashierUserId: string;
+    cashierName: string;
+    shiftLabel?: string;
+  }
 ): Promise<DailyBookRecord> {
+  assertOwner(actor);
   assertInt(input.openingCashAmount, 'Modal uang kembalian awal');
   await ensureSession();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.bookDate)) {
@@ -464,39 +484,29 @@ export async function openDailyBook(
   if (input.bookDate > todayInJakarta()) {
     throw new ClientLedgerError('Buku tidak boleh dibuka untuk tanggal masa depan.');
   }
-  // Cek pra-transaksi untuk pesan error yang ramah; penegakan sesungguhnya
-  // tetap di dalam runTransaction (lihat bawah) agar tahan race dua device.
-  const preOpen = await getDocs(
-    query(collection(getFs(), 'daily_books'), where('status', '==', 'open'), fsLimit(1))
-  );
-  if (!preOpen.empty) {
-    throw new ClientLedgerError('Masih ada buku harian yang berstatus aktif (open).');
+  if (!input.cashierUserId) {
+    throw new ClientLedgerError('Pilih kasir yang bertugas pada shift ini.');
   }
-  const preDate = await getDocs(
-    query(
-      collection(getFs(), 'daily_books'),
-      where('bookDate', '==', input.bookDate),
-      fsLimit(1)
-    )
-  );
-  if (!preDate.empty) {
-    throw new ClientLedgerError(`Buku untuk tanggal ${input.bookDate} sudah dibuat.`);
-  }
+
   const guardRef = doc(getFs(), 'system_meta', 'active_book_lock');
   return runTransaction(getFs(), async (tx) => {
-    // Kunci optimistik: dokumen lock menandai buku aktif. Dua buka buku
-    // bersamaan → salah satu gagal karena transaksi Firestore menolak
-    // penulisan dokumen yang berubah di antara baca & tulis.
     const guardDoc = await tx.get(guardRef);
     const existingLockId = guardDoc.exists()
       ? (guardDoc.data()!.dailyBookId as string | null)
       : null;
     if (existingLockId) {
-      const lockTarget = await tx.get(doc(getFs(), 'daily_books', existingLockId));
-      if (lockTarget.exists() && lockTarget.data()!.status === 'open') {
-        throw new ClientLedgerError(
-          'Masih ada buku harian yang berstatus aktif (open).'
-        );
+      const lockTarget = await tx.get(
+        doc(getFs(), 'daily_books', existingLockId)
+      );
+      if (lockTarget.exists()) {
+        const st = lockTarget.data()!.status as DailyBookStatus;
+        if (st !== 'closed') {
+          throw new ClientLedgerError(
+            st === 'menunggu_konfirmasi'
+              ? 'Shift sebelumnya belum dikonfirmasi tutup oleh Owner.'
+              : 'Masih ada shift yang berjalan. Tutup shift tersebut terlebih dahulu.'
+          );
+        }
       }
     }
     const newBookId = doc(collection(getFs(), 'daily_books')).id;
@@ -507,12 +517,18 @@ export async function openDailyBook(
     const book: DailyBookRecord = {
       id: newBookId,
       bookDate: input.bookDate,
+      shiftLabel: (input.shiftLabel ?? '').trim() || 'Shift 1',
+      cashierUserId: input.cashierUserId,
+      cashierName: input.cashierName,
       status: 'open',
       openedByUserId: actor.userId,
       openedAtMs: Date.now(),
       openingCashAmount: input.openingCashAmount,
       closedByUserId: null,
       closedAtMs: null,
+      submittedByUserId: null,
+      submittedAtMs: null,
+      rejectionReason: null,
       expectedCashAmount: input.openingCashAmount,
       actualCashCounted: null,
       cashDifference: null,
@@ -608,9 +624,11 @@ export async function recordTransaction(
   ]);
   const book = books.find((b) => b.id === input.bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
-  if (book.status === 'closed') {
+  if (book.status !== 'open') {
     throw new ClientLedgerError(
-      'Buku hari ini sudah ditutup. Hubungi Owner jika perlu membuka kembali buku.'
+      book.status === 'menunggu_konfirmasi'
+        ? 'Shift sudah diajukan tutup dan menunggu konfirmasi Owner. Transaksi baru terkunci.'
+        : 'Shift ini belum dibuka atau sudah ditutup. Hubungi Owner.'
     );
   }
 
@@ -710,9 +728,11 @@ export async function cancelTransaction(
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === trx.dailyBookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
-  if (book.status === 'closed') {
+  if (book.status !== 'open') {
     throw new ClientLedgerError(
-      'Buku hari ini sudah ditutup. Hubungi Owner jika perlu membuka kembali buku.'
+      book.status === 'menunggu_konfirmasi'
+        ? 'Shift sudah diajukan tutup dan menunggu konfirmasi Owner. Transaksi baru terkunci.'
+        : 'Shift ini belum dibuka atau sudah ditutup. Hubungi Owner.'
     );
   }
 
@@ -754,8 +774,12 @@ export async function recordCashMovement(
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === input.bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
-  if (book.status === 'closed') {
-    throw new ClientLedgerError('Buku hari ini sudah ditutup.');
+  if (book.status !== 'open') {
+    throw new ClientLedgerError(
+      book.status === 'menunggu_konfirmasi'
+        ? 'Shift sudah diajukan tutup. Catatan kas terkunci sampai Owner mengonfirmasi.'
+        : 'Shift ini belum dibuka atau sudah ditutup.'
+    );
   }
   assertInt(input.amount, 'Nominal kas');
   if (input.amount <= 0) {
@@ -808,9 +832,10 @@ export async function listCashMovements(bookId: string): Promise<CashMovementRec
     .sort((a, b) => a.createdAtMs - b.createdAtMs);
 }
 
-// ---------- Tutup / buka buku ----------
+// ---------- Tutup / buka buku (alur shift) ----------
 
-export async function closeDailyBook(
+/** Kasir mengajukan tutup shift. Buku langsung terkunci dari transaksi baru. */
+export async function submitCloseDailyBook(
   actor: SessionUser,
   input: {
     bookId: string;
@@ -825,8 +850,15 @@ export async function closeDailyBook(
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === input.bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
-  if (book.status === 'closed') {
-    throw new ClientLedgerError('Buku hari ini sudah ditutup.');
+  if (book.status !== 'open') {
+    throw new ClientLedgerError(
+      book.status === 'menunggu_konfirmasi'
+        ? 'Shift ini sudah diajukan dan menunggu konfirmasi Owner.'
+        : 'Shift ini sudah ditutup.'
+    );
+  }
+  if (book.cashierUserId !== actor.userId && actor.role !== 'owner') {
+    throw new ClientLedgerError('Hanya kasir pemegang shift ini yang dapat mengajukan tutup.');
   }
 
   const agg = await computeBookAggregates(book.id);
@@ -846,9 +878,10 @@ export async function closeDailyBook(
 
   const updated: DailyBookRecord = {
     ...book,
-    status: 'closed',
-    closedByUserId: actor.userId,
-    closedAtMs: Date.now(),
+    status: 'menunggu_konfirmasi',
+    submittedByUserId: actor.userId,
+    submittedAtMs: Date.now(),
+    rejectionReason: null,
     expectedCashAmount: recon.expectedCashAmount,
     actualCashCounted: input.actualCashCounted,
     cashDifference: recon.cashDifference,
@@ -861,16 +894,104 @@ export async function closeDailyBook(
     closingNotes: notes,
   };
   await saveDailyBook(updated);
-  await writeAuditLog(actor, 'CLOSE_BOOK', 'DailyBook', book.id, { status: 'open' }, {
-    status: 'closed',
-    cashDifference: recon.cashDifference,
-    qrisDifference: recon.qrisDifference,
-    netIncomeAmount: recon.netIncomeAmount,
-    closingNotes: notes,
-  });
+  await writeAuditLog(
+    actor,
+    'SUBMIT_CLOSE_BOOK',
+    'DailyBook',
+    book.id,
+    { status: 'open' },
+    {
+      status: 'menunggu_konfirmasi',
+      cashDifference: recon.cashDifference,
+      qrisDifference: recon.qrisDifference,
+      closingNotes: notes,
+    }
+  );
   return updated;
 }
 
+/** Owner mengonfirmasi tutup shift. Buku final & terkunci. */
+export async function confirmCloseDailyBook(
+  actor: SessionUser,
+  input: { bookId: string; ownerNote?: string }
+): Promise<DailyBookRecord> {
+  assertOwner(actor);
+  await ensureSession();
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === input.bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  if (book.status !== 'menunggu_konfirmasi') {
+    throw new ClientLedgerError(
+      'Tidak ada pengajuan tutup buku yang menunggu konfirmasi.'
+    );
+  }
+
+  const updated: DailyBookRecord = {
+    ...book,
+    status: 'closed',
+    closedByUserId: actor.userId,
+    closedAtMs: Date.now(),
+    closingNotes:
+      book.closingNotes ??
+      (input.ownerNote?.trim() ? input.ownerNote.trim() : null),
+  };
+  await saveDailyBook(updated);
+  await writeAuditLog(
+    actor,
+    'CONFIRM_CLOSE_BOOK',
+    'DailyBook',
+    book.id,
+    { status: 'menunggu_konfirmasi' },
+    {
+      status: 'closed',
+      cashDifference: book.cashDifference,
+      qrisDifference: book.qrisDifference,
+    }
+  );
+  return updated;
+}
+
+/** Owner menolak pengajuan tutup: shift kembali aktif. */
+export async function rejectCloseDailyBook(
+  actor: SessionUser,
+  input: { bookId: string; reason: string }
+): Promise<DailyBookRecord> {
+  assertOwner(actor);
+  await ensureSession();
+  const reason = input.reason.trim();
+  if (!reason) throw new ClientLedgerError('Alasan penolakan wajib diisi.');
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === input.bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  if (book.status !== 'menunggu_konfirmasi') {
+    throw new ClientLedgerError('Tidak ada pengajuan tutup buku yang dapat ditolak.');
+  }
+
+  const updated: DailyBookRecord = {
+    ...book,
+    status: 'open',
+    submittedByUserId: null,
+    submittedAtMs: null,
+    rejectionReason: reason,
+    actualCashCounted: null,
+    cashDifference: null,
+    actualQrisCounted: null,
+    qrisDifference: null,
+    closingNotes: null,
+  };
+  await saveDailyBook(updated);
+  await writeAuditLog(
+    actor,
+    'REJECT_CLOSE_BOOK',
+    'DailyBook',
+    book.id,
+    { status: 'menunggu_konfirmasi' },
+    { status: 'open', reason }
+  );
+  return updated;
+}
+
+/** Owner membuka kembali buku yang sudah closed (koreksi). */
 export async function reopenDailyBook(
   actor: SessionUser,
   bookId: string,
@@ -886,8 +1007,14 @@ export async function reopenDailyBook(
   if (book.status !== 'closed') {
     throw new ClientLedgerError('Buku ini masih terbuka, tidak perlu dibuka kembali.');
   }
-  // Reset hasil rekonsiliasi lama: buku kembali "belum ditutup" agar
-  // penutupan berikutnya dihitung dari data terkini.
+  const otherActive = books.find(
+    (b) => b.id !== book.id && b.status !== 'closed'
+  );
+  if (otherActive) {
+    throw new ClientLedgerError(
+      'Tutup shift lain terlebih dahulu sebelum membuka kembali buku ini.'
+    );
+  }
   const updated: DailyBookRecord = {
     ...book,
     status: 'open',
@@ -905,6 +1032,30 @@ export async function reopenDailyBook(
     reason: trimmed,
   });
   return updated;
+}
+
+// ---------- Realtime ----------
+
+/**
+ * Pantau perubahan buku harian (buka/tutup shift oleh Owner dari perangkat
+ * lain) sehingga layar kasir ikut terkunci/terbuka tanpa refresh manual.
+ * Mengembalikan fungsi unsubscribe.
+ */
+export function watchDailyBooks(
+  onChange: (books: DailyBookRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return onSnapshot(
+    collection(getFs(), 'daily_books'),
+    (snap) => {
+      onChange(
+        snap.docs
+          .map((d) => ({ ...(d.data() as DailyBookRecord), id: d.id }))
+          .sort((a, b) => a.bookDate.localeCompare(b.bookDate))
+      );
+    },
+    (err) => onError?.(err)
+  );
 }
 
 // ---------- Laporan ----------

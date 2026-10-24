@@ -50,9 +50,18 @@ interface MenuItem {
 type DailyBook = {
   id: string;
   bookDate: string;
-  status: 'open' | 'closed';
+  shiftLabel: string;
+  cashierUserId: string;
+  cashierName: string;
+  status: 'menunggu_owner' | 'open' | 'menunggu_konfirmasi' | 'closed';
   openedByUserId: string;
+  openedAtMs: number;
   openingCashAmount: number;
+  closedByUserId: string | null;
+  closedAtMs: number | null;
+  submittedByUserId: string | null;
+  submittedAtMs: number | null;
+  rejectionReason: string | null;
   expectedCashAmount: number;
   actualCashCounted: number | null;
   cashDifference: number | null;
@@ -424,6 +433,8 @@ export default function WarungMakEnotPage() {
     ledger.todayInJakarta()
   );
   const [openingCashInput, setOpeningCashInput] = useState<string>('');
+  const [newBookCashierId, setNewBookCashierId] = useState<string>('');
+  const [newBookShiftLabel, setNewBookShiftLabel] = useState<string>('');
 
   // Cash Movement state
   const [movementType, setMovementType] = useState<'cash_out' | 'cash_in'>(
@@ -637,7 +648,9 @@ export default function WarungMakEnotPage() {
         setMenuSalesReport([]);
         setAuditLogs([]);
 
-        const activeOpen = books.find((b) => b.status === 'open');
+        const activeOpen = books.find(
+          (b) => b.status === 'open' || b.status === 'menunggu_konfirmasi'
+        );
         const latest = books[books.length - 1] ?? null;
         const currentBookRec =
           currentUser?.role === 'owner' ? activeOpen ?? latest : activeOpen ?? latest;
@@ -645,9 +658,18 @@ export default function WarungMakEnotPage() {
           const toDailyBook = (b: ledger.DailyBookRecord): DailyBook => ({
             id: b.id,
             bookDate: b.bookDate,
+            shiftLabel: b.shiftLabel ?? 'Shift 1',
+            cashierUserId: b.cashierUserId ?? '',
+            cashierName: b.cashierName ?? '',
             status: b.status,
             openedByUserId: b.openedByUserId,
+            openedAtMs: b.openedAtMs,
             openingCashAmount: b.openingCashAmount,
+            closedByUserId: b.closedByUserId,
+            closedAtMs: b.closedAtMs,
+            submittedByUserId: b.submittedByUserId,
+            submittedAtMs: b.submittedAtMs,
+            rejectionReason: b.rejectionReason,
             expectedCashAmount: b.expectedCashAmount,
             actualCashCounted: b.actualCashCounted,
             cashDifference: b.cashDifference,
@@ -746,6 +768,24 @@ export default function WarungMakEnotPage() {
   useEffect(() => {
     void fetchWarungState(true);
   }, [fetchWarungState]);
+
+  // Realtime: saat Owner buka/kunci shift dari perangkat lain (mis. dari
+  // rumah), layar kasir ikut berubah tanpa refresh manual.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = ledger.watchDailyBooks(() => {
+      // Debounce 800ms agar tidak menimpa input yang sedang diisi kasir
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchWarungState();
+      }, 800);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Muat semua transaksi (lintas buku) untuk filter hari/bulan/tahun.
   useEffect(() => {
@@ -1146,7 +1186,7 @@ export default function WarungMakEnotPage() {
     }
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
-      await ledger.closeDailyBook(user, {
+      await ledger.submitCloseDailyBook(user, {
         bookId: currentBook.id,
         actualCashCounted: parsedActualCash,
         actualQrisCounted: parsedActualQris,
@@ -1155,14 +1195,57 @@ export default function WarungMakEnotPage() {
       closeBookDialogRef.current?.close();
       setClosingFeedback({
         type: 'success',
-        text: `Buku harian ${currentBook.bookDate} resmi ditutup dan dikunci.`,
+        text: `Pengajuan tutup shift ${currentBook.bookDate} terkirim. Shift terkunci — menunggu konfirmasi Owner.`,
       });
       await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       closeBookDialogRef.current?.close();
       setClosingFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menutup buku harian.',
+        text: err instanceof Error ? err.message : 'Gagal mengajukan tutup buku.',
+      });
+    }
+  };
+
+  const handleConfirmApproveClose = async () => {
+    if (!currentBook) return;
+    setClosingFeedback(null);
+    try {
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.confirmCloseDailyBook(user, { bookId: currentBook.id });
+      setClosingFeedback({
+        type: 'success',
+        text: `Shift ${currentBook.shiftLabel} (${currentBook.bookDate}) resmi ditutup oleh Owner. Siap membuka shift berikutnya.`,
+      });
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+    } catch (err) {
+      setClosingFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengonfirmasi tutup buku.',
+      });
+    }
+  };
+
+  const handleRejectClose = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentBook) return;
+    setClosingFeedback(null);
+    try {
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      await ledger.rejectCloseDailyBook(user, {
+        bookId: currentBook.id,
+        reason: reopenReasonInput,
+      });
+      setReopenReasonInput('');
+      setClosingFeedback({
+        type: 'success',
+        text: 'Pengajuan ditolak. Shift kembali aktif untuk kasir.',
+      });
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+    } catch (err) {
+      setClosingFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menolak pengajuan.',
       });
     }
   };
@@ -1172,11 +1255,21 @@ export default function WarungMakEnotPage() {
     setClosingFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const cashier = usersList.find(
+        (u) => u.id === newBookCashierId && u.isActive
+      );
+      if (!cashier) {
+        throw new Error('Pilih kasir yang bertugas pada shift ini.');
+      }
       await ledger.openDailyBook(user, {
         bookDate: newBookDate,
         openingCashAmount: Number(parseDigits(openingCashInput) || 0),
+        cashierUserId: cashier.id,
+        cashierName: cashier.name,
+        shiftLabel: newBookShiftLabel,
       });
       setOpeningCashInput('');
+      setNewBookShiftLabel('');
       setClosingFeedback({
         type: 'success',
         text: `Buku harian tanggal ${newBookDate} berhasil dibuka.`,
@@ -1797,13 +1890,14 @@ export default function WarungMakEnotPage() {
           {activeTab === 'pos' && (
             <div className="grid grid-cols-1 gap-4 pb-20 md:grid-cols-12 md:gap-6 md:pb-4">
               <section className="pos-catalog-container md:col-span-7">
-                {currentBook?.status === 'closed' && (
+                {currentBook?.status !== 'open' && (
                   <div
                     role="alert"
                     className="mb-2.5 rounded-xl border border-red-300 bg-red-50 p-2.5 text-xs font-bold text-[#DC2626]"
                   >
-                    ⚠️ Buku hari ini sudah ditutup. Hubungi Owner jika perlu
-                    membuka kembali buku.
+                    {currentBook?.status === 'menunggu_konfirmasi'
+                      ? '⏳ Shift telah diajukan tutup. Transaksi terkunci sampai Owner mengonfirmasi.'
+                      : '🔒 Belum ada shift aktif. Owner harus membuka buku shift terlebih dahulu.'}
                   </div>
                 )}
 
@@ -1856,7 +1950,7 @@ export default function WarungMakEnotPage() {
                           <button
                             key={`fav-${item.id}`}
                             type="button"
-                            disabled={currentBook?.status === 'closed'}
+                            disabled={currentBook?.status !== 'open'}
                             onClick={() => addMenuToCart(item)}
                             className={`touch-target flex w-28 shrink-0 flex-col rounded-xl border p-2 text-left transition active:scale-95 ${
                               inCartFav
@@ -1930,7 +2024,7 @@ export default function WarungMakEnotPage() {
                       >
                         <button
                           type="button"
-                          disabled={currentBook?.status === 'closed'}
+                          disabled={currentBook?.status !== 'open'}
                           onClick={() => addMenuToCart(item)}
                           className="touch-target flex flex-1 flex-col text-left"
                         >
@@ -2255,7 +2349,7 @@ export default function WarungMakEnotPage() {
                     disabled={
                       isLoading ||
                       cart.length === 0 ||
-                      currentBook?.status === 'closed'
+                      currentBook?.status !== 'open'
                     }
                     onClick={handleCheckout}
                     className="touch-target w-full rounded-xl bg-[#16A34A] py-4 text-base font-extrabold text-white shadow-md hover:bg-green-700 disabled:opacity-50"
@@ -2318,7 +2412,7 @@ export default function WarungMakEnotPage() {
                         type="button"
                         disabled={
                           isLoading ||
-                          currentBook?.status === 'closed' ||
+                          currentBook?.status !== 'open' ||
                           (paymentMethod === 'cash' &&
                             effectivePaidAmount < cartTotal)
                         }
@@ -2780,7 +2874,7 @@ export default function WarungMakEnotPage() {
 
                   <button
                     type="submit"
-                    disabled={currentBook?.status === 'closed'}
+                    disabled={currentBook?.status !== 'open'}
                     className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white shadow hover:bg-blue-700 disabled:opacity-50"
                   >
                     Simpan Catatan Kas
@@ -2892,12 +2986,42 @@ export default function WarungMakEnotPage() {
                     className={`rounded-full px-3 py-1 text-xs font-extrabold ${
                       currentBook.status === 'open'
                         ? 'bg-emerald-100 text-[#16A34A]'
-                        : 'bg-slate-200 text-[#0F172A]'
+                        : currentBook.status === 'menunggu_konfirmasi'
+                          ? 'bg-amber-100 text-[#D97706]'
+                          : 'bg-slate-200 text-[#0F172A]'
                     }`}
                   >
-                    Status: {currentBook.status.toUpperCase()}
+                    Status:{' '}
+                    {currentBook.status === 'menunggu_konfirmasi'
+                      ? 'MENUNGGU KONFIRMASI OWNER'
+                      : currentBook.status.toUpperCase()}
                   </span>
                 </div>
+
+                {/* Info shift */}
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#F8FAFC] p-3 text-xs font-bold text-[#0F172A]">
+                  <span className="rounded-lg bg-white px-2 py-1">
+                    📘 {currentBook.shiftLabel}
+                  </span>
+                  <span className="rounded-lg bg-white px-2 py-1">
+                    👤 Kasir: {currentBook.cashierName || '—'}
+                  </span>
+                  <span className="rounded-lg bg-white px-2 py-1">
+                    🔓 Dibuka oleh Owner: {currentBook.bookDate}
+                  </span>
+                  {currentBook.rejectionReason && (
+                    <span className="rounded-lg bg-red-50 px-2 py-1 text-[#DC2626]">
+                      Pengajuan sebelumnya ditolak: {currentBook.rejectionReason}
+                    </span>
+                  )}
+                </div>
+
+                {currentBook.status === 'menunggu_konfirmasi' && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold text-[#D97706]">
+                    ⏳ Kasir telah mengajukan tutup shift. Transaksi terkunci.
+                    Menunggu Owner mengonfirmasi dari perangkatnya.
+                  </div>
+                )}
 
                 {closingFeedback && (
                   <div
@@ -2954,7 +3078,7 @@ export default function WarungMakEnotPage() {
                         inputMode="numeric"
                         enterKeyHint="done"
                         required
-                        disabled={currentBook.status === 'closed'}
+                        disabled={currentBook.status !== 'open'}
                         value={formatThousands(actualCashInput)}
                         onChange={(e) =>
                           setActualCashInput(parseDigits(e.target.value))
@@ -2995,7 +3119,7 @@ export default function WarungMakEnotPage() {
                         inputMode="numeric"
                         enterKeyHint="done"
                         required
-                        disabled={currentBook.status === 'closed'}
+                        disabled={currentBook.status !== 'open'}
                         value={formatThousands(actualQrisInput)}
                         onChange={(e) =>
                           setActualQrisInput(parseDigits(e.target.value))
@@ -3036,7 +3160,7 @@ export default function WarungMakEnotPage() {
                       id="closing-notes-input"
                       rows={2}
                       required={hasLiveDiscrepancy}
-                      disabled={currentBook.status === 'closed'}
+                      disabled={currentBook.status !== 'open'}
                       value={closingNotesInput}
                       onChange={(e) => setClosingNotesInput(e.target.value)}
                       placeholder="Isi keterangan jika ada selisih uang..."
@@ -3055,18 +3179,121 @@ export default function WarungMakEnotPage() {
                       onClick={() => closeBookDialogRef.current?.showModal()}
                       className="touch-target w-full rounded-xl bg-[#16A34A] py-3.5 text-sm font-extrabold text-white shadow hover:bg-green-700"
                     >
-                      🔒 Kunci & Tutup Buku Hari Ini
+                      📤 Ajukan Tutup Shift ke Owner
                     </button>
                   )}
+
+                  {currentBook.status === 'menunggu_konfirmasi' &&
+                    user.role !== 'owner' && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-xs font-extrabold text-[#D97706]">
+                        ⏳ Menunggu Owner mengonfirmasi tutup shift. Hubungi
+                        Owner agar shift berikutnya bisa dibuka.
+                      </div>
+                    )}
+
+                  {currentBook.status === 'closed' &&
+                    user.role !== 'owner' && (
+                      <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 text-center text-xs font-extrabold text-[#475569]">
+                        🔒 Shift sudah ditutup. Menunggu Owner membuka shift
+                        baru untuk Anda.
+                      </div>
+                    )}
                 </div>
               </section>
 
               <section className="space-y-5 lg:col-span-5">
-                {currentBook.status === 'closed' && (
+                {/* Owner: konfirmasi / tolak pengajuan tutup */}
+                {currentBook.status === 'menunggu_konfirmasi' &&
+                  user.role === 'owner' && (
+                    <div className="space-y-3 rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-5 shadow-sm">
+                      <h3 className="text-base font-extrabold text-[#D97706]">
+                        ⏳ Konfirmasi Tutup Shift
+                      </h3>
+                      <div className="tabular-nums space-y-1 rounded-xl bg-white p-3 text-xs">
+                        <div className="flex justify-between">
+                          <span>Kasir Shift:</span>
+                          <strong>{currentBook.cashierName}</strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Expected Tunai:</span>
+                          <strong>
+                            {formatRupiah(currentBook.expectedCashAmount)}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Uang Dihitung Kasir:</span>
+                          <strong>
+                            {formatRupiah(currentBook.actualCashCounted ?? 0)}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Selisih Tunai:</span>
+                          <strong
+                            className={
+                              (currentBook.cashDifference ?? 0) === 0
+                                ? 'text-[#16A34A]'
+                                : 'text-[#DC2626]'
+                            }
+                          >
+                            {formatRupiah(currentBook.cashDifference ?? 0)}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Selisih QRIS:</span>
+                          <strong
+                            className={
+                              (currentBook.qrisDifference ?? 0) === 0
+                                ? 'text-[#16A34A]'
+                                : 'text-[#DC2626]'
+                            }
+                          >
+                            {formatRupiah(currentBook.qrisDifference ?? 0)}
+                          </strong>
+                        </div>
+                        {currentBook.closingNotes && (
+                          <div className="pt-1">
+                            Catatan Kasir: {currentBook.closingNotes}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleConfirmApproveClose}
+                        className="touch-target w-full rounded-xl bg-[#16A34A] py-3 text-xs font-extrabold text-white"
+                      >
+                        ✅ Konfirmasi & Kunci Shift Ini
+                      </button>
+                      <form onSubmit={handleRejectClose} className="space-y-2">
+                        <input
+                          id="reject-close-reason"
+                          type="text"
+                          required
+                          value={reopenReasonInput}
+                          onChange={(e) => setReopenReasonInput(e.target.value)}
+                          placeholder="Alasan penolakan (kembalikan shift ke kasir)…"
+                          className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="touch-target w-full rounded-xl border border-[#DC2626] bg-red-50 py-2 text-xs font-extrabold text-[#DC2626]"
+                        >
+                          ↩️ Tolak & Kembalikan ke Kasir
+                        </button>
+                      </form>
+                    </div>
+                  )}
+
+                {/* Owner: buka shift baru — tampil saat tidak ada shift aktif */}
+                {user.role === 'owner' && currentBook.status !== 'open' && (
                   <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
                     <h3 className="text-base font-extrabold text-[#0F172A]">
-                      Buka Buku Hari Baru
+                      Buka Shift Baru (Owner)
                     </h3>
+                    <p className="text-xs text-[#475569]">
+                      Shift hanya bisa dibuka oleh Owner. Pilih kasir yang
+                      bertugas, isi modal laci, lalu kasir dapat langsung
+                      bertransaksi.
+                    </p>
                     <form onSubmit={handleOpenNewBook} className="space-y-3">
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -3074,7 +3301,7 @@ export default function WarungMakEnotPage() {
                             htmlFor="new-book-date"
                             className="mb-1 block text-xs font-bold text-[#475569]"
                           >
-                            Tanggal Buku Baru
+                            Tanggal
                           </label>
                           <input
                             id="new-book-date"
@@ -3084,6 +3311,46 @@ export default function WarungMakEnotPage() {
                             onChange={(e) => setNewBookDate(e.target.value)}
                             className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
                           />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="new-book-shift"
+                            className="mb-1 block text-xs font-bold text-[#475569]"
+                          >
+                            Nama Shift
+                          </label>
+                          <input
+                            id="new-book-shift"
+                            type="text"
+                            value={newBookShiftLabel}
+                            onChange={(e) => setNewBookShiftLabel(e.target.value)}
+                            placeholder="mis. Shift Pagi"
+                            className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="new-book-cashier"
+                            className="mb-1 block text-xs font-bold text-[#475569]"
+                          >
+                            Kasir Bertugas *
+                          </label>
+                          <select
+                            id="new-book-cashier"
+                            required
+                            value={newBookCashierId}
+                            onChange={(e) => setNewBookCashierId(e.target.value)}
+                            className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold"
+                          >
+                            <option value="">— Pilih kasir —</option>
+                            {usersList
+                              .filter((u) => u.isActive)
+                              .map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.name} ({u.role})
+                                </option>
+                              ))}
+                          </select>
                         </div>
                         <div>
                           <label
@@ -3111,11 +3378,11 @@ export default function WarungMakEnotPage() {
                         type="submit"
                         className="touch-target w-full rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white"
                       >
-                        + Buka Buku Baru
+                        🔓 Buka Shift Baru
                       </button>
                     </form>
 
-                    {user.role === 'owner' && (
+                    {currentBook.status === 'closed' && (
                       <form
                         onSubmit={handleReopenBook}
                         className="space-y-2 border-t border-[#E2E8F0] pt-3"
@@ -3124,7 +3391,7 @@ export default function WarungMakEnotPage() {
                           htmlFor="reopen-reason"
                           className="block text-xs font-bold text-[#D97706]"
                         >
-                          Khusus Owner: Buka Kembali Kunci Buku Ini
+                          Buka Kembali Buku Ini (Koreksi)
                         </label>
                         <input
                           id="reopen-reason"
@@ -4082,11 +4349,11 @@ export default function WarungMakEnotPage() {
             id="dialog-close-book-title"
             className="text-lg font-extrabold text-[#0F172A]"
           >
-            Konfirmasi Tutup Buku Harian
+            Ajukan Tutup Shift
           </h3>
           <p className="mt-1 text-xs text-[#475569]">
-            Setelah buku ditutup, kasir tidak dapat menambah atau membatalkan
-            transaksi untuk tanggal ini.
+            Transaksi langsung terkunci. Buku final setelah Owner mengonfirmasi
+            pengajuan ini (bisa dari perangkat Owner).
           </p>
 
           {currentBook && (
@@ -4151,7 +4418,7 @@ export default function WarungMakEnotPage() {
               onClick={handleConfirmCloseBook}
               className="touch-target rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-extrabold text-white"
             >
-              Ya, Kunci & Tutup Buku Hari Ini
+              📤 Ajukan Tutup ke Owner
             </button>
           </div>
         </dialog>
