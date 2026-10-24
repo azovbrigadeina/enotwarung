@@ -134,7 +134,9 @@ nextjs-portal,
    (lihat handlePrintReceipt di page.tsx).
    Format: struk thermal 58mm (paper roll standar mini printer POS). */
 @page {
-  size: 58mm auto;
+  /* Roll thermal 58mm (RPP02N): tinggi 297mm mengikuti panjang kertas,
+     margin 0 agar tidak ada ruang terbuang di kiri/kanan. */
+  size: 58mm 297mm;
   margin: 0;
 }
 @media print {

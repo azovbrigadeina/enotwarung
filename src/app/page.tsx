@@ -1601,6 +1601,50 @@ export default function WarungMakEnotPage() {
     }, 500);
   };
 
+  // Cetak langsung ke printer thermal Bluetooth (ESC/POS) — Android/PC Chrome.
+  const [btPrinting, setBtPrinting] = useState(false);
+  const [btNotice, setBtNotice] = useState<string | null>(null);
+  const handleBluetoothPrint = async () => {
+    if (!receiptTx) return;
+    setBtPrinting(true);
+    setBtNotice(null);
+    try {
+      const data = buildEscPos(
+        {
+          storeName: storeSettings.storeName,
+          storeSubtitle: storeSettings.qrisMerchantName || null,
+          qrisNmid: storeSettings.qrisNmid,
+          invoiceNumber: receiptTx.invoiceNumber,
+          createdAtMs: new Date(receiptTx.createdAt).getTime(),
+          cashierName: receiptTx.createdByName || '-',
+          items: receiptTx.items.map((it) => ({
+            name: it.itemNameSnapshot,
+            qty: it.quantity,
+            unitPrice: it.unitPriceSnapshot,
+            lineTotal: it.lineTotal,
+          })),
+          totalAmount: receiptTx.totalAmount,
+          paidAmount: receiptTx.paidAmount,
+          paymentMethod: receiptTx.paymentMethod,
+          changeAmount: receiptTx.changeAmount,
+          cancelled: receiptTx.status === 'cancelled',
+          cancelReason: receiptTx.cancelReason,
+        },
+        58
+      );
+      await printEscPosViaBluetooth(data, 'RPP');
+      setBtNotice('✅ Struk terkirim ke printer.');
+    } catch (err) {
+      setBtNotice(
+        err instanceof Error
+          ? `❌ ${err.message}`
+          : '❌ Gagal mencetak ke printer Bluetooth.'
+      );
+    } finally {
+      setBtPrinting(false);
+    }
+  };
+
   // ============================================================================
   // VIEW 1: LAYAR KUNCI PIN KASIR & LOGIN OWNER (TANPA KETERANGAN DEMO / HARDCODE)
   // ============================================================================
@@ -4707,21 +4751,52 @@ export default function WarungMakEnotPage() {
                 </div>
               </div>
 
-              <div className="no-print mt-4 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => receiptDialogRef.current?.close()}
-                  className="touch-target rounded-xl border border-[#E2E8F0] py-2.5 text-xs font-bold text-[#475569]"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrintReceipt}
-                  className="touch-target rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white"
-                >
-                  🖨️ Cetak Struk
-                </button>
+              <div className="no-print mt-4 space-y-2">
+                {btNotice && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-2 text-center text-[11px] font-bold ${
+                      btNotice.startsWith('✅')
+                        ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                        : 'border-red-300 bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {btNotice}
+                  </div>
+                )}
+                {isBluetoothPrintingSupported() ? (
+                  <button
+                    type="button"
+                    onClick={handleBluetoothPrint}
+                    disabled={btPrinting}
+                    className="touch-target w-full rounded-xl bg-[#16A34A] py-3 text-xs font-extrabold text-white disabled:opacity-50"
+                  >
+                    {btPrinting
+                      ? '⏳ Mengirim ke printer…'
+                      : '🖨️ Cetak ke Printer Bluetooth (RPP02N)'}
+                  </button>
+                ) : (
+                  <p className="rounded-xl border border-amber-300 bg-amber-50 p-2 text-center text-[11px] font-semibold text-[#D97706]">
+                    Printer Bluetooth butuh Chrome/Edge. Gunakan tombol Cetak
+                    Browser di bawah.
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => receiptDialogRef.current?.close()}
+                    className="touch-target rounded-xl border border-[#E2E8F0] py-2.5 text-xs font-bold text-[#475569]"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintReceipt}
+                    className="touch-target rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white"
+                  >
+                    🌐 Cetak via Browser
+                  </button>
+                </div>
               </div>
             </div>
           )}
