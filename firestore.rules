@@ -101,6 +101,7 @@ service cloud.firestore {
     // ---- Transaksi: hanya buat & batal; tidak bisa diedit/hapus ----
     match /transactions/{txId} {
       allow read: if true;
+      // Transaksi hanya boleh dibuat pada buku dengan status 'open'.
       allow create: if sessionActive()
         && isMoneyOk(request.resource.data.totalAmount)
         && isMoneyOk(request.resource.data.paidAmount)
@@ -108,7 +109,8 @@ service cloud.firestore {
         && request.resource.data.status == 'paid'
         && request.resource.data.cancelledAtMs == null
         && request.resource.data.cancelledByUserId == null
-        && request.resource.data.cancelReason == null;
+        && request.resource.data.cancelReason == null
+        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.status == 'open';
       // Pembatalan hanya owner, hanya mengubah field pembatalan + status.
       allow update: if isOwnerSession()
         && request.resource.data.id == resource.data.id
@@ -131,9 +133,11 @@ service cloud.firestore {
     // ---- Kas: append-only ----
     match /cash_movements/{moveId} {
       allow read: if true;
+      // Catatan kas hanya boleh dibuat pada buku dengan status 'open'.
       allow create: if sessionActive()
         && isMoneyOk(request.resource.data.amount)
-        && request.resource.data.amount > 0;
+        && request.resource.data.amount > 0
+        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.status == 'open';
       allow update, delete: if false;
     }
 
