@@ -154,11 +154,12 @@ nextjs-portal,
     padding: 0 !important;
     background: #fff !important;
   }
-  /* .thermal-receipt tetap membawa tampilan preview: max-width 54mm, padding
-     3mm, font 11px monospace — hasil cetak identik dengan dialog. */
+  /* .thermal-receipt: GUNAKAN PERSIS gaya preview (54mm) agar hasil cetak
+     identik. Kertas 58mm menyisakan margin fisik printer, tidak masalah. */
   body.printing-receipt .thermal-receipt {
-    width: 58mm !important;
-    max-width: 58mm !important;
+    width: 54mm !important;
+    max-width: 54mm !important;
+    padding: 0 !important;
   }
 }
 

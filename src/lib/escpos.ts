@@ -20,6 +20,11 @@ export interface EscPosReceipt {
   cancelReason?: string | null;
 }
 
+/** Format Rupiah identik dengan preview HTML: "Rp 15.000". */
+function rp(amount: number): string {
+  return `Rp ${amount.toLocaleString('id-ID')}`;
+}
+
 const ESC = 0x1b;
 const GS = 0x1d;
 const LF = 0x0a;
@@ -63,9 +68,9 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   bytes.push(ESC, 0x40);
   bytes.push(ESC, 0x74, 0x02);
 
-  // Header toko (bold, double height, center)
-  bytes.push(ESC, 0x21, 0x30); // bold + double height
-  bytes.push(...center(r.storeName, Math.floor(W / 2)));
+  // Header toko: bold (sama seperti preview .tr-store, bukan double-height)
+  bytes.push(ESC, 0x21, 0x08); // bold
+  bytes.push(...center(r.storeName, W));
   bytes.push(ESC, 0x21, 0x00); // normal
   if (r.storeAddress) {
     // Alamat satu baris (dipotong bila lebih panjang dari lebar kertas).
@@ -95,8 +100,8 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
     bytes.push(...utf8Bytes(fitLine(it.name, W)), LF);
     bytes.push(
       ...line(
-        `${it.qty} x ${it.unitPrice.toLocaleString('id-ID')}`,
-        it.lineTotal.toLocaleString('id-ID'),
+        `${it.qty} x ${rp(it.unitPrice)}`,
+        rp(it.lineTotal),
         W
       ),
       LF
@@ -104,25 +109,21 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   }
   bytes.push(...dashLine(W), LF);
 
-  // Totals (TOTAL dibesarkan)
-  bytes.push(ESC, 0x21, 0x20); // double height
-  bytes.push(...line('TOTAL', r.totalAmount.toLocaleString('id-ID'), W), LF);
+  // TOTAL: bold (sama seperti preview .tr-total)
+  bytes.push(ESC, 0x21, 0x08); // bold
+  bytes.push(...line('TOTAL', rp(r.totalAmount), W), LF);
   bytes.push(ESC, 0x21, 0x00);
   bytes.push(
-    ...line(
-      `Bayar (${r.paymentMethod.toUpperCase()})`,
-      r.paidAmount.toLocaleString('id-ID'),
-      W
-    ),
+    ...line(`Bayar (${r.paymentMethod.toUpperCase()})`, rp(r.paidAmount), W),
     LF
   );
-  bytes.push(...line('Kembalian', r.changeAmount.toLocaleString('id-ID'), W), LF);
+  bytes.push(...line('Kembalian', rp(r.changeAmount), W), LF);
   bytes.push(...dashLine(W), LF);
 
   // Pembatalan
   if (r.cancelled) {
-    bytes.push(ESC, 0x21, 0x30);
-    bytes.push(...center('*** DIBATALKAN ***', Math.floor(W / 2)), LF);
+    bytes.push(ESC, 0x21, 0x08);
+    bytes.push(...center('*** DIBATALKAN ***', W), LF);
     bytes.push(ESC, 0x21, 0x00);
     if (r.cancelReason) bytes.push(...center(r.cancelReason, W), LF);
     bytes.push(...dashLine(W), LF);
