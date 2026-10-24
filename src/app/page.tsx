@@ -423,7 +423,14 @@ export default function WarungMakEnotPage() {
     day: string;
     month: string;
     year: string;
-  }>({ day: 'all', month: 'all', year: 'all' });
+  }>(() => {
+    const now = new Date();
+    return {
+      day: String(now.getDate()),
+      month: String(now.getMonth() + 1),
+      year: String(now.getFullYear()),
+    };
+  });
   const [cashMovements, setCashMovements] = useState<CashMovementRecord[]>([]);
   const [menuSalesReport, setMenuSalesReport] = useState<MenuSalesRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -3657,6 +3664,16 @@ export default function WarungMakEnotPage() {
           ================================================================== */}
           {user.role === 'owner' && activeTab === 'owner' && currentBook && (
             <div className="space-y-6">
+              {currentBook.bookDate !== ledger.todayInJakarta() && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-[#D97706]">
+                  ⚠️ Buku yang ditampilkan bertanggal{' '}
+                  {currentBook.bookDate}, bukan hari ini (
+                  {ledger.todayInJakarta()}). Angka di bawah adalah data shift
+                  tersebut — tutup shift lama lalu buka shift baru untuk hari
+                  ini.
+                </div>
+              )}
+
               {ownerFeedback && (
                 <div
                   role="status"
@@ -3674,7 +3691,7 @@ export default function WarungMakEnotPage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
                   <p className="text-xs font-bold uppercase text-[#475569]">
-                    Penjualan Hari Ini
+                    Penjualan Shift ({currentBook.bookDate})
                   </p>
                   <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#0F172A]">
                     {formatRupiah(currentBook.totalSalesAmount)}
