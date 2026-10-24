@@ -40,7 +40,7 @@ function utf8Bytes(text: string): number[] {
 /** Potong teks agar muat lebar kertas (perkiraan karakter ASCII; teks ID umumnya pas). */
 function fitLine(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
-  return text.slice(0, maxChars - 1) + '…';
+  return text.slice(0, maxChars - 3) + '...';
 }
 
 function line(left: string, right: string, width: number): number[] {
@@ -73,8 +73,12 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   bytes.push(...center(r.storeName, W), LF);
   bytes.push(ESC, 0x21, 0x00); // normal
   if (r.storeAddress) {
-    // Alamat satu baris (dipotong bila lebih panjang dari lebar kertas).
-    bytes.push(...center(fitLine(r.storeAddress.trim(), W), W), LF);
+    // Alamat: font B (lebih kecil & sempit, ~42 kolom di kertas 58mm) agar
+    // selalu muat SATU baris penuh tanpa karakter aneh.
+    const addrW = paperWidth === 80 ? 64 : 42;
+    bytes.push(ESC, 0x21, 0x01); // font B
+    bytes.push(...center(fitLine(r.storeAddress.trim(), addrW), addrW), LF);
+    bytes.push(ESC, 0x21, 0x00); // kembali font A
   }
   if (r.storeSubtitle) bytes.push(...center(r.storeSubtitle, W), LF);
   if (r.qrisNmid) bytes.push(...center(`NMID: ${r.qrisNmid}`, W), LF);
