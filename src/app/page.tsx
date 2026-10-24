@@ -391,7 +391,7 @@ export default function WarungMakEnotPage() {
   const [activeTab, setActiveTab] = useState<ActiveTabKey>('pos');
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({
     storeName: 'Warung Mak Enot',
-    storeAddress: 'Jl. Lintas Jambi - Palembang Km 17',
+    storeAddress: STORE_ADDRESS,
     qrisMerchantName: 'WARUNG MAK ENOT',
     qrisNmid: '',
     qrisImageUrl: null,
@@ -499,9 +499,8 @@ export default function WarungMakEnotPage() {
 
   // Owner Store QRIS Upload & Role User Management state
   const [qrisMerchantInput, setQrisMerchantInput] = useState<string>('WARUNG MAK ENOT');
-  const [storeAddressInput, setStoreAddressInput] = useState<string>(
-    'Jl. Lintas Jambi - Palembang Km 17'
-  );
+  const [storeAddressInput, setStoreAddressInput] =
+    useState<string>(STORE_ADDRESS);
   const [qrisNmidInput, setQrisNmidInput] = useState<string>('');
   const [qrisPreviewDataUri, setQrisPreviewDataUri] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -650,8 +649,7 @@ export default function WarungMakEnotPage() {
         if (settings) {
           setStoreSettings({
             storeName: settings.storeName,
-            storeAddress:
-              settings.storeAddress || 'Jl. Lintas Jambi - Palembang Km 17',
+            storeAddress: settings.storeAddress || STORE_ADDRESS,
             qrisMerchantName: settings.qrisMerchantName,
             qrisNmid: settings.qrisNmid,
             qrisImageUrl: settings.qrisImageUrl,
@@ -659,7 +657,7 @@ export default function WarungMakEnotPage() {
               ? new Date(settings.updatedAtMs).toISOString()
               : null,
           });
-          setStoreAddressInput(settings.storeAddress ?? 'Jl. Lintas Jambi - Palembang Km 17');
+          setStoreAddressInput(settings.storeAddress || STORE_ADDRESS);
           setQrisMerchantInput(settings.qrisMerchantName ?? 'WARUNG MAK ENOT');
           setQrisNmidInput(settings.qrisNmid ?? '');
           setQrisPreviewDataUri(settings.qrisImageUrl ?? null);
