@@ -76,17 +76,23 @@ service cloud.firestore {
       allow create: if isOwnerSession()
         && isMoneyOk(request.resource.data.openingCashAmount)
         && request.resource.data.status == 'open';
-      // Kasir boleh mengajukan tutup (open -> menunggu_konfirmasi).
-      // Selain itu hanya sesi Owner. Tanggal, modal awal, kasir pemegang
-      // shift, dan pembuka tidak boleh diubah.
+      // Kasir boleh:
+      //  - memperbarui rekap buku selama shift masih 'open' (checkout & kas)
+      //  - mengajukan tutup (open -> menunggu_konfirmasi)
+      // Selain itu hanya sesi Owner (konfirmasi/tolak/buka kembali).
+      // Tanggal, modal awal, pembuka, dan kasir pemegang shift tidak boleh
+      // diubah. Field lama yang belum ada (buku sebelum alur shift) dibandingkan
+      // dengan default '' agar tidak menolak update rekap.
       allow update: if sessionActive()
         && request.resource.data.bookDate == resource.data.bookDate
         && request.resource.data.openingCashAmount == resource.data.openingCashAmount
         && request.resource.data.openedByUserId == resource.data.openedByUserId
-        && request.resource.data.cashierUserId == resource.data.cashierUserId
+        && request.resource.data.get('cashierUserId', '')
+             == resource.data.get('cashierUserId', '')
         && (
           (resource.data.status == 'open'
-            && request.resource.data.status == 'menunggu_konfirmasi')
+            && (request.resource.data.status == 'open'
+              || request.resource.data.status == 'menunggu_konfirmasi'))
           || isOwnerSession()
         );
       allow delete: if false;
