@@ -28,6 +28,7 @@ type PublicUserSummary = {
 
 type StoreSettings = {
   storeName: string;
+  storeAddress: string;
   qrisMerchantName: string;
   qrisNmid: string;
   qrisImageUrl: string | null;
@@ -390,6 +391,7 @@ export default function WarungMakEnotPage() {
   const [activeTab, setActiveTab] = useState<ActiveTabKey>('pos');
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({
     storeName: 'Warung Mak Enot',
+    storeAddress: 'Jl. Lintas Jambi - Palembang Km 17',
     qrisMerchantName: 'WARUNG MAK ENOT',
     qrisNmid: '',
     qrisImageUrl: null,
@@ -490,6 +492,9 @@ export default function WarungMakEnotPage() {
 
   // Owner Store QRIS Upload & Role User Management state
   const [qrisMerchantInput, setQrisMerchantInput] = useState<string>('WARUNG MAK ENOT');
+  const [storeAddressInput, setStoreAddressInput] = useState<string>(
+    'Jl. Lintas Jambi - Palembang Km 17'
+  );
   const [qrisNmidInput, setQrisNmidInput] = useState<string>('');
   const [qrisPreviewDataUri, setQrisPreviewDataUri] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -638,6 +643,8 @@ export default function WarungMakEnotPage() {
         if (settings) {
           setStoreSettings({
             storeName: settings.storeName,
+            storeAddress:
+              settings.storeAddress || 'Jl. Lintas Jambi - Palembang Km 17',
             qrisMerchantName: settings.qrisMerchantName,
             qrisNmid: settings.qrisNmid,
             qrisImageUrl: settings.qrisImageUrl,
@@ -645,6 +652,7 @@ export default function WarungMakEnotPage() {
               ? new Date(settings.updatedAtMs).toISOString()
               : null,
           });
+          setStoreAddressInput(settings.storeAddress ?? 'Jl. Lintas Jambi - Palembang Km 17');
           setQrisMerchantInput(settings.qrisMerchantName ?? 'WARUNG MAK ENOT');
           setQrisNmidInput(settings.qrisNmid ?? '');
           setQrisPreviewDataUri(settings.qrisImageUrl ?? null);
@@ -1500,6 +1508,7 @@ export default function WarungMakEnotPage() {
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
       await ledger.saveStoreSettings(user, {
+        storeAddress: storeAddressInput.trim(),
         qrisMerchantName: qrisMerchantInput,
         qrisNmid: qrisNmidInput,
         qrisImageUrl: qrisPreviewDataUri,
@@ -1676,6 +1685,7 @@ export default function WarungMakEnotPage() {
       const data = buildEscPos(
         {
           storeName: storeSettings.storeName,
+          storeAddress: storeSettings.storeAddress || STORE_ADDRESS,
           storeSubtitle: storeSettings.qrisMerchantName || null,
           qrisNmid: storeSettings.qrisNmid,
           invoiceNumber: receiptTx.invoiceNumber,
@@ -4353,6 +4363,26 @@ export default function WarungMakEnotPage() {
                 </div>
 
                 <form onSubmit={handleSaveStoreQris} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="store-address"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Alamat Toko (tampil di struk)
+                    </label>
+                    <input
+                      id="store-address"
+                      type="text"
+                      value={storeAddressInput}
+                      onChange={(e) => setStoreAddressInput(e.target.value)}
+                      placeholder="Contoh: Jl. Lintas Jambi - Palembang Km 17"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
+                    />
+                    <p className="mt-1 text-[11px] text-[#475569]">
+                      Dicetak di bagian atas struk thermal, di bawah nama toko.
+                    </p>
+                  </div>
+
                   <div>
                     <label
                       htmlFor="qris-merchant-name"

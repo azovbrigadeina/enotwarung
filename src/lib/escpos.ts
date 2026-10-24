@@ -5,6 +5,7 @@
 
 export interface EscPosReceipt {
   storeName: string;
+  storeAddress?: string | null;
   storeSubtitle?: string | null;
   qrisNmid?: string | null;
   invoiceNumber: string;
@@ -66,6 +67,20 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   bytes.push(ESC, 0x21, 0x30); // bold + double height
   bytes.push(...center(r.storeName, Math.floor(W / 2)));
   bytes.push(ESC, 0x21, 0x00); // normal
+  if (r.storeAddress) {
+    // Alamat bisa lebih panjang dari lebar kertas: wrap sederhana per kata.
+    const words = r.storeAddress.split(/\s+/);
+    let cur = '';
+    for (const w of words) {
+      if ((cur + ' ' + w).trim().length > W) {
+        if (cur) bytes.push(...center(cur.trim(), W), LF);
+        cur = w;
+      } else {
+        cur = (cur + ' ' + w).trim();
+      }
+    }
+    if (cur) bytes.push(...center(cur, W), LF);
+  }
   if (r.storeSubtitle) bytes.push(...center(r.storeSubtitle, W), LF);
   if (r.qrisNmid) bytes.push(...center(`NMID: ${r.qrisNmid}`, W), LF);
   bytes.push(...dashLine(W), LF);

@@ -149,6 +149,7 @@ export interface AuditLogRecord {
 
 export interface StoreSettingsRecord {
   storeName: string;
+  storeAddress: string;
   qrisMerchantName: string;
   qrisNmid: string;
   qrisImageUrl: string | null;
@@ -1139,6 +1140,7 @@ export async function getStoreSettings(): Promise<StoreSettingsRecord> {
   if (d.exists()) return d.data() as StoreSettingsRecord;
   return {
     storeName: 'Warung Mak Enot',
+    storeAddress: '',
     qrisMerchantName: 'WARUNG MAK ENOT',
     qrisNmid: '',
     qrisImageUrl: null,
