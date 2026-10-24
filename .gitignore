@@ -5,3 +5,7 @@ node_modules/
 !.env.example
 serviceAccountKey.json
 *-firebase-adminsdk*.json
+out/
+AGENTS.md
+next-env.d.ts
+.firebase/

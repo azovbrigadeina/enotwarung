@@ -6,21 +6,7 @@ const config: Config = {
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
   ],
   theme: {
-    extend: {
-      colors: {
-        brand: {
-          primary: '#2563EB',
-          terracotta: '#EA580C',
-          success: '#16A34A',
-          warning: '#D97706',
-          danger: '#DC2626',
-          bg: '#F8FAFC',
-          surface: '#FFFFFF',
-          text: '#0F172A',
-          muted: '#475569',
-        },
-      },
-    },
+    extend: {},
   },
   plugins: [],
 };

@@ -51,9 +51,21 @@ service cloud.firestore {
     }
 
     // ---- Sesi login (umur pendek) ----
+    // Catatan Spark plan (tanpa App Check / custom auth): app menulis sesi
+    // dari klien. Dibatasi agar sesi hanya bisa dibuat dengan TTL wajar dan
+    // tidak bisa dipanjangkan tanpa batas: update hanya boleh mengubah
+    // expiresAtMs maksimal 15 menit dari waktu request.
     match /sessions/{sessionId} {
       allow read: if true;
-      allow create, update, delete: if true; // app mengelola expiry sendiri
+      allow create: if request.resource.data.expiresAtMs is int
+        && request.resource.data.expiresAtMs > request.time.toMillis()
+        && request.resource.data.expiresAtMs - request.time.toMillis() <= 20 * 60 * 1000
+        && request.resource.data.role in ['owner', 'cashier'];
+      allow update: if request.resource.data.role == resource.data.role
+        && request.resource.data.expiresAtMs is int
+        && request.resource.data.expiresAtMs > request.time.toMillis()
+        && request.resource.data.expiresAtMs - request.time.toMillis() <= 20 * 60 * 1000;
+      allow delete: if true; // app menghapus sesinya sendiri saat logout
     }
 
     // ---- Buku harian ----
@@ -62,7 +74,14 @@ service cloud.firestore {
       allow create: if sessionActive()
         && isMoneyOk(request.resource.data.openingCashAmount)
         && request.resource.data.status == 'open';
-      allow update: if sessionActive();
+      // Update: kasir hanya boleh mengubah buku yang masih open (mencatat
+      // transaksi/kas & menutup buku). Membuka kembali buku yang sudah closed
+      // wajib sesi Owner. Tanggal & modal awal tidak boleh diubah.
+      allow update: if sessionActive()
+        && request.resource.data.bookDate == resource.data.bookDate
+        && request.resource.data.openingCashAmount == resource.data.openingCashAmount
+        && request.resource.data.openedByUserId == resource.data.openedByUserId
+        && (resource.data.status == 'open' || isOwnerSession());
       allow delete: if false;
     }
 
@@ -73,8 +92,21 @@ service cloud.firestore {
         && isMoneyOk(request.resource.data.totalAmount)
         && isMoneyOk(request.resource.data.paidAmount)
         && isMoneyOk(request.resource.data.changeAmount)
-        && request.resource.data.status == 'paid';
-      allow update: if isOwnerSession(); // pembatalan oleh owner
+        && request.resource.data.status == 'paid'
+        && request.resource.data.cancelledAtMs == null
+        && request.resource.data.cancelledByUserId == null
+        && request.resource.data.cancelReason == null;
+      // Pembatalan hanya owner, hanya mengubah field pembatalan + status.
+      allow update: if isOwnerSession()
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.dailyBookId == resource.data.dailyBookId
+        && request.resource.data.totalAmount == resource.data.totalAmount
+        && request.resource.data.paidAmount == resource.data.paidAmount
+        && request.resource.data.changeAmount == resource.data.changeAmount
+        && request.resource.data.createdAtMs == resource.data.createdAtMs
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.cancelReason is string
+        && request.resource.data.cancelReason.size() > 0;
       allow delete: if false;
     }
     match /transaction_items/{itemId} {

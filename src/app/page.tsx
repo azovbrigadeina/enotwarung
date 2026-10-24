@@ -6,15 +6,11 @@ import {
   useIdleTimeout,
 } from '@/components/IdleTimeoutProvider';
 import * as ledger from '@/lib/client-ledger';
-import type {
-  SessionUser,
-  AppUserRecord,
-} from '@/lib/client-ledger';
+import type { SessionUser } from '@/lib/client-ledger';
 import {
   buildFoodIllustrationDataUri,
   WARUNG_ICON_PRESETS,
 } from '@/lib/icon-presets';
-import type { CulinaryIconPreset } from '@/lib/icon-presets';
 
 type PublicUserSummary = {
   id: string;
@@ -147,9 +143,12 @@ type ActiveTabKey =
   | 'pos'
   | 'today_tx'
   | 'cash'
-  | 'closing';
+  | 'closing'
+  | 'guide';
 
 const DRAFT_CART_STORAGE_KEY = 'warung_mak_enot_draft_cart_v1';
+
+const STORE_ADDRESS = 'Jl. Lintas Jambi - Palembang Km 17';
 
 function formatRupiah(amount: number): string {
   const sign = amount < 0 ? '- ' : '';
@@ -161,6 +160,11 @@ function formatThousands(value: string): string {
   const digits = value.replace(/\D/g, '');
   if (!digits) return '';
   return Number(digits).toLocaleString('id-ID');
+}
+
+/** Ambil hanya digit dari input terformat (mis. "5.000" -> "5000"). */
+function parseDigits(value: string): string {
+  return value.replace(/\D/g, '');
 }
 
 function formatTimer(seconds: number): string {
@@ -185,6 +189,11 @@ async function compressImageFileToDataUri(
   maxWidth = 640,
   maxHeight = 640
 ): Promise<string> {
+  // Batasi ukuran mentah: Firestore dokumen max ~1MB, base64 menambah ~33%.
+  const MAX_RAW_BYTES = 5 * 1024 * 1024; // 5MB
+  if (file.size > MAX_RAW_BYTES) {
+    throw new Error('Ukuran gambar maksimal 5 MB. Pilih gambar yang lebih kecil.');
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
@@ -355,15 +364,10 @@ function HeaderSessionBar({
 }
 
 export default function WarungMakEnotPage() {
-  const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number>(3);
 
   // Login screen state (NO hardcoded credentials or demo hints)
-  const [loginMode, setLoginMode] = useState<'pin' | 'email'>('pin');
   const [pinInput, setPinInput] = useState<string>('');
-  const [emailInput, setEmailInput] = useState<string>('');
-  const [passwordInput, setPasswordInput] = useState<string>('');
   const [authBanner, setAuthBanner] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -377,13 +381,27 @@ export default function WarungMakEnotPage() {
     qrisImageUrl: null,
     updatedAt: null,
   });
-  const [iconPresets, setIconPresets] = useState<CulinaryIconPreset[]>([]);
+  const iconPresets = WARUNG_ICON_PRESETS;
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [activeMenu, setActiveMenu] = useState<MenuItem[]>([]);
   const [allMenu, setAllMenu] = useState<MenuItem[]>([]);
   const [usersList, setUsersList] = useState<PublicUserSummary[]>([]);
   const [currentBook, setCurrentBook] = useState<DailyBook | null>(null);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [allTransactions, setAllTransactions] = useState<TransactionRecord[]>([]);
+  const [txFilter, setTxFilter] = useState<{
+    day: string;
+    month: string;
+    year: string;
+  }>(() => {
+    const now = new Date();
+    return {
+      day: String(now.getDate()),
+      month: String(now.getMonth() + 1),
+      year: String(now.getFullYear()),
+    };
+  });
+  const [txFilterLoading, setTxFilterLoading] = useState<boolean>(false);
   const [cashMovements, setCashMovements] = useState<CashMovementRecord[]>([]);
   const [menuSalesReport, setMenuSalesReport] = useState<MenuSalesRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -403,7 +421,7 @@ export default function WarungMakEnotPage() {
 
   // Open Book state
   const [newBookDate, setNewBookDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    ledger.todayInJakarta()
   );
   const [openingCashInput, setOpeningCashInput] = useState<string>('');
 
@@ -457,7 +475,6 @@ export default function WarungMakEnotPage() {
   const [userFormRole, setUserFormRole] = useState<'cashier' | 'owner'>('cashier');
   const [userFormPin, setUserFormPin] = useState<string>('');
   const [userFormEmail, setUserFormEmail] = useState<string>('');
-  const [userFormPassword, setUserFormPassword] = useState<string>('');
   const [settingsFeedback, setSettingsFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -479,12 +496,7 @@ export default function WarungMakEnotPage() {
   const receiptDialogRef = useRef<HTMLDialogElement | null>(null);
   const [receiptTx, setReceiptTx] = useState<TransactionRecord | null>(null);
   const checkoutPanelRef = useRef<HTMLElement | null>(null);
-  const tokenRef = useRef<string | null>(null);
   const isLoggingOutRef = useRef<boolean>(false);
-
-  useEffect(() => {
-    tokenRef.current = token;
-  }, [token]);
 
   useEffect(() => {
     const cleanupClose = setupDialogLightDismissFallback(
@@ -550,8 +562,44 @@ export default function WarungMakEnotPage() {
     userRef.current = user;
   }, [user]);
 
+  const mapTransaction = useCallback(
+    (t: ledger.TransactionRecord): TransactionRecord => ({
+      id: t.id,
+      dailyBookId: t.dailyBookId,
+      invoiceNumber: t.invoiceNumber,
+      createdByUserId: t.createdByUserId,
+      createdByName: t.createdByName,
+      status: t.status,
+      paymentMethod: t.paymentMethod,
+      totalAmount: t.totalAmount,
+      paidAmount: t.paidAmount,
+      changeAmount: t.changeAmount,
+      notes: t.notes,
+      createdAt: new Date(t.createdAtMs).toISOString(),
+      cancelledAt: t.cancelledAtMs
+        ? new Date(t.cancelledAtMs).toISOString()
+        : null,
+      cancelledByUserId: t.cancelledByUserId,
+      cancelReason: t.cancelReason,
+      items: t.items,
+    }),
+    []
+  );
+
+  const refreshAllTransactions = useCallback(async () => {
+    setTxFilterLoading(true);
+    try {
+      const all = await ledger.listAllTransactions();
+      setAllTransactions(all.map(mapTransaction).reverse());
+    } catch (err) {
+      console.error('Gagal memuat riwayat transaksi:', err);
+    } finally {
+      setTxFilterLoading(false);
+    }
+  }, [mapTransaction]);
+
   const fetchWarungState = useCallback(
-    async (_activeToken?: string | null, applyDefaultTabForRole = false) => {
+    async (applyDefaultTabForRole = false) => {
       const currentUser = userRef.current;
       try {
         const [settings, cats, menu, books] = await Promise.all([
@@ -561,7 +609,7 @@ export default function WarungMakEnotPage() {
           ledger.listDailyBooks(),
         ]);
 
-        if (isLoggingOutRef.current && _activeToken === null) {
+        if (isLoggingOutRef.current) {
           return;
         }
 
@@ -579,7 +627,6 @@ export default function WarungMakEnotPage() {
           setQrisNmidInput(settings.qrisNmid ?? '');
           setQrisPreviewDataUri(settings.qrisImageUrl ?? null);
         }
-        setIconPresets(WARUNG_ICON_PRESETS);
         setCategories(cats);
         setActiveMenu(menu.filter((m) => m.isActive));
         setAllMenu(menu);
@@ -614,38 +661,26 @@ export default function WarungMakEnotPage() {
           });
           const book = toDailyBook(currentBookRec);
           setCurrentBook(book);
-          setActualCashInput(String(book.expectedCashAmount));
-          setActualQrisInput(String(book.expectedQrisAmount));
+          // Jangan prefill dengan angka sistem: kasir wajib menghitung fisik
+          // sendiri agar selisih benar-benar terdeteksi. Angka tersimpan hanya
+          // ditampilkan untuk buku yang sudah ditutup.
+          setActualCashInput(
+            book.status === 'closed' && book.actualCashCounted != null
+              ? String(book.actualCashCounted)
+              : ''
+          );
+          setActualQrisInput(
+            book.status === 'closed' && book.actualQrisCounted != null
+              ? String(book.actualQrisCounted)
+              : ''
+          );
 
           const [txs, movements, salesReport] = await Promise.all([
             ledger.listTransactions(book.id),
             ledger.listCashMovements(book.id),
             ledger.getMenuSalesReport(book.id),
           ]);
-          setTransactions(
-            txs
-              .map((t) => ({
-                id: t.id,
-                dailyBookId: t.dailyBookId,
-                invoiceNumber: t.invoiceNumber,
-                createdByUserId: t.createdByUserId,
-                createdByName: t.createdByName,
-                status: t.status,
-                paymentMethod: t.paymentMethod,
-                totalAmount: t.totalAmount,
-                paidAmount: t.paidAmount,
-                changeAmount: t.changeAmount,
-                notes: t.notes,
-                createdAt: new Date(t.createdAtMs).toISOString(),
-                cancelledAt: t.cancelledAtMs
-                  ? new Date(t.cancelledAtMs).toISOString()
-                  : null,
-                cancelledByUserId: t.cancelledByUserId,
-                cancelReason: t.cancelReason,
-                items: t.items,
-              }))
-              .reverse()
-          );
+          setTransactions(txs.map(mapTransaction).reverse());
           setCashMovements(
             movements
               .map((m) => ({
@@ -705,12 +740,53 @@ export default function WarungMakEnotPage() {
         console.error('Gagal memuat data warung:', err);
       }
     },
-    []
+    [mapTransaction]
   );
 
   useEffect(() => {
-    void fetchWarungState(undefined, true);
+    void fetchWarungState(true);
   }, [fetchWarungState]);
+
+  // Muat semua transaksi (lintas buku) untuk filter hari/bulan/tahun.
+  useEffect(() => {
+    void refreshAllTransactions();
+  }, [refreshAllTransactions]);
+
+  const filteredTransactions = useMemo(() => {
+    const day = Number(txFilter.day);
+    const month = Number(txFilter.month);
+    const year = Number(txFilter.year);
+    if (!day || !month || !year) return [];
+    return allTransactions.filter((tx) => {
+      const d = new Date(tx.createdAt);
+      return (
+        d.getDate() === day &&
+        d.getMonth() + 1 === month &&
+        d.getFullYear() === year
+      );
+    });
+  }, [allTransactions, txFilter]);
+
+  const monthOptions = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+
+  // Tahun berjalan + 3 tahun ke belakang, bukan daftar hardcoded.
+  const yearOptions = useMemo(() => {
+    const current = new Date().getFullYear();
+    return [current + 1, current, current - 1, current - 2];
+  }, []);
 
   const preserveDraftCartToSessionStorage = useCallback(() => {
     try {
@@ -742,12 +818,11 @@ export default function WarungMakEnotPage() {
 
   const handleIdleLock = useCallback(async (reason: string) => {
     isLoggingOutRef.current = true;
-    tokenRef.current = null;
     userRef.current = null;
     setUser(null);
-    setToken(null);
     setPinInput('');
-    setPasswordInput('');
+    setLastReceipt(null);
+    setReceiptTx(null);
     setAuthBanner(reason);
     setAuthError(null);
     await ledger.logoutClientSession();
@@ -775,14 +850,12 @@ export default function WarungMakEnotPage() {
         ledger.loginWithPin(candidatePin)
       );
       isLoggingOutRef.current = false;
-      tokenRef.current = 'client-session';
-      setToken('client-session');
       setUser(sessionUser);
       setActiveTab(sessionUser.role === 'owner' ? 'owner' : 'pos');
       setPinInput('');
       setAuthBanner(null);
       restoreDraftCartFromSessionStorage();
-      await fetchWarungState('client-session', false);
+      await fetchWarungState(false);
     } catch (err) {
       setPinInput('');
       setAuthError(
@@ -795,27 +868,81 @@ export default function WarungMakEnotPage() {
     }
   };
 
-  const handleEmailLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
-    setAuthError(null);
-    try {
-      // Login email/password client-side: cocokkan ke users collection (PIN 4-6
-      // angka tetap jalur utama). Untuk Spark plan tanpa Firebase Auth, login
-      // email memakai PIN yang sama via dokumen user.
-      setAuthError(
-        'Login email tidak tersedia pada mode offline-first. Gunakan PIN.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   // POS Computed Values
+  const [menuSearchInput, setMenuSearchInput] = useState<string>('');
+
   const filteredMenu = useMemo(() => {
+    const q = menuSearchInput.trim().toLowerCase();
+    if (q) {
+      return activeMenu.filter((m) =>
+        m.name.toLowerCase().includes(q)
+      );
+    }
     if (selectedCategoryId === 'ALL') return activeMenu;
     return activeMenu.filter((m) => m.categoryId === selectedCategoryId);
-  }, [activeMenu, selectedCategoryId]);
+  }, [activeMenu, selectedCategoryId, menuSearchInput]);
+
+  // Quick access: pelajari pola pembelian. Skor = frekuensi order sepanjang
+  // waktu (localStorage, key per menuItemId) + bobot penjualan buku hari ini.
+  const FREQUENT_KEY = 'warung_item_order_counts_v1';
+  const [frequentScores, setFrequentScores] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    try {
+      setFrequentScores(
+        JSON.parse(localStorage.getItem(FREQUENT_KEY) ?? '{}')
+      );
+    } catch {
+      setFrequentScores({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const bumpFrequentScore = useCallback((menuItemId: string) => {
+    setFrequentScores((prev) => {
+      const next = { ...prev, [menuItemId]: (prev[menuItemId] ?? 0) + 1 };
+      try {
+        localStorage.setItem(FREQUENT_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Dipanggil sekali per checkout: naikkan skor setiap item di keranjang
+  useEffect(() => {
+    if (lastReceipt) {
+      for (const it of lastReceipt.items) {
+        bumpFrequentScore(it.menuItemId);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastReceipt]);
+
+  const frequentMenuIds = useMemo(() => {
+    const todaySales = new Map<string, number>();
+    for (const row of menuSalesReport) {
+      todaySales.set(row.menuItemId, row.quantitySold);
+    }
+    const scored = activeMenu.map((m) => ({
+      id: m.id,
+      score: (frequentScores[m.id] ?? 0) * 3 + (todaySales.get(m.id) ?? 0) * 2,
+    }));
+    return scored
+      .filter((s) => s.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map((s) => s.id);
+  }, [activeMenu, frequentScores, menuSalesReport]);
+
+  const frequentMenu = useMemo(
+    () =>
+      frequentMenuIds
+        .map((id) => activeMenu.find((m) => m.id === id))
+        .filter((m): m is MenuItem => Boolean(m)),
+    [frequentMenuIds, activeMenu]
+  );
 
   const cartTotal = useMemo(
     () => cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0),
@@ -829,7 +956,7 @@ export default function WarungMakEnotPage() {
 
   const effectivePaidAmount = useMemo(() => {
     if (paymentMethod === 'qris') return cartTotal;
-    const parsed = Number(paidAmountInput.replace(/\D/g, ''));
+    const parsed = Number(parseDigits(paidAmountInput));
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }, [paymentMethod, paidAmountInput, cartTotal]);
 
@@ -864,7 +991,7 @@ export default function WarungMakEnotPage() {
         (acc, c) => acc + c.unitPrice * c.quantity,
         0
       );
-      const parsedPaid = Number(paidAmountInput.replace(/\D/g, '')) || 0;
+      const parsedPaid = Number(parseDigits(paidAmountInput)) || 0;
       if (!paidAmountInput || parsedPaid < nextTotal) {
         setPaidAmountInput(String(nextTotal));
       }
@@ -886,6 +1013,8 @@ export default function WarungMakEnotPage() {
 
   const handleCheckout = async () => {
     if (!currentBook) return;
+    // Cegah double-submit (tap ganda / tombol di dua tempat).
+    if (isLoading) return;
     if (cart.length === 0) {
       setPosNotice({
         type: 'error',
@@ -942,7 +1071,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Transaksi ${transaction.invoiceNumber} berhasil disimpan! Kembalian: ${formatRupiah(transaction.changeAmount)}`,
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
       // Popup sukses: tampilkan struk berisi item yang dipesan + metode bayar
       openReceipt(receiptRecord);
     } catch (err) {
@@ -966,7 +1095,7 @@ export default function WarungMakEnotPage() {
         type: movementType,
         source: movementSource,
         category: movementCategory,
-        amount: Number(movementAmount),
+        amount: Number(parseDigits(movementAmount)),
         notes: movementNotes,
       });
       setMovementAmount('');
@@ -975,7 +1104,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'Catatan kas berhasil disimpan dan memperbarui saldo laci.',
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setCashFeedback({
         type: 'error',
@@ -986,19 +1115,35 @@ export default function WarungMakEnotPage() {
   };
 
   // Closing Book Live Audit Calculations
-  const parsedActualCash = Number(actualCashInput || 0);
-  const parsedActualQris = Number(actualQrisInput || 0);
-  const liveCashDiff = currentBook
-    ? parsedActualCash - currentBook.expectedCashAmount
-    : 0;
-  const liveQrisDiff = currentBook
-    ? parsedActualQris - currentBook.expectedQrisAmount
-    : 0;
-  const hasLiveDiscrepancy = liveCashDiff !== 0 || liveQrisDiff !== 0;
+  const hasActualCashInput = actualCashInput.trim() !== '';
+  const hasActualQrisInput = actualQrisInput.trim() !== '';
+  const parsedActualCash = Number(parseDigits(actualCashInput) || 0);
+  const parsedActualQris = Number(parseDigits(actualQrisInput) || 0);
+  // Selisih hanya bermakna setelah kasir mengisi hitungan fisik. Sebelum itu
+  // jangan tampilkan "kurang" palsu karena input masih kosong.
+  const liveCashDiff =
+    currentBook && hasActualCashInput
+      ? parsedActualCash - currentBook.expectedCashAmount
+      : 0;
+  const liveQrisDiff =
+    currentBook && hasActualQrisInput
+      ? parsedActualQris - currentBook.expectedQrisAmount
+      : 0;
+  const hasLiveDiscrepancy =
+    (hasActualCashInput && liveCashDiff !== 0) ||
+    (hasActualQrisInput && liveQrisDiff !== 0);
 
   const handleConfirmCloseBook = async () => {
     if (!currentBook) return;
     setClosingFeedback(null);
+    if (!actualCashInput.trim() || !actualQrisInput.trim()) {
+      closeBookDialogRef.current?.close();
+      setClosingFeedback({
+        type: 'error',
+        text: 'Uang fisik tunai dan mutasi QRIS wajib dihitung dan diisi sebelum menutup buku.',
+      });
+      return;
+    }
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
       await ledger.closeDailyBook(user, {
@@ -1012,7 +1157,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Buku harian ${currentBook.bookDate} resmi ditutup dan dikunci.`,
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       closeBookDialogRef.current?.close();
       setClosingFeedback({
@@ -1029,14 +1174,14 @@ export default function WarungMakEnotPage() {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
       await ledger.openDailyBook(user, {
         bookDate: newBookDate,
-        openingCashAmount: Number(openingCashInput || 0),
+        openingCashAmount: Number(parseDigits(openingCashInput) || 0),
       });
       setOpeningCashInput('');
       setClosingFeedback({
         type: 'success',
         text: `Buku harian tanggal ${newBookDate} berhasil dibuka.`,
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setClosingFeedback({
         type: 'error',
@@ -1057,7 +1202,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'Kunci buku harian berhasil dibuka kembali oleh Owner.',
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setClosingFeedback({
         type: 'error',
@@ -1115,7 +1260,7 @@ export default function WarungMakEnotPage() {
           ...existing,
           name: menuFormName.trim() || existing.name,
           categoryId: menuFormCategoryId || existing.categoryId,
-          salePrice: Number(menuFormPrice) || existing.salePrice,
+          salePrice: Number(parseDigits(menuFormPrice)) || existing.salePrice,
           imageUrl: resolvedImage,
         });
         setMenuFeedback({
@@ -1128,7 +1273,7 @@ export default function WarungMakEnotPage() {
           id: newId,
           categoryId: menuFormCategoryId,
           name: menuFormName.trim(),
-          salePrice: Number(menuFormPrice),
+          salePrice: Number(parseDigits(menuFormPrice)),
           imageUrl: resolvedImage,
           sortOrder: allMenu.length + 1,
           isActive: true,
@@ -1139,7 +1284,7 @@ export default function WarungMakEnotPage() {
         });
       }
       resetMenuForm();
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setMenuFeedback({
         type: 'error',
@@ -1168,7 +1313,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Kategori "${name}" berhasil ditambahkan.`,
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setMenuFeedback({
         type: 'error',
@@ -1188,7 +1333,7 @@ export default function WarungMakEnotPage() {
         ...existing,
         isActive: !item.isActive,
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setMenuFeedback({
         type: 'error',
@@ -1212,7 +1357,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'QRIS standar Warung Mak Enot berhasil disimpan dan siap ditampilkan di layar Kasir.',
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
@@ -1228,7 +1373,6 @@ export default function WarungMakEnotPage() {
     setUserFormRole(u.role);
     setUserFormEmail(u.email ?? '');
     setUserFormPin('');
-    setUserFormPassword('');
     setSettingsFeedback(null);
   };
 
@@ -1238,7 +1382,6 @@ export default function WarungMakEnotPage() {
     setUserFormRole('cashier');
     setUserFormPin('');
     setUserFormEmail('');
-    setUserFormPassword('');
   };
 
   const handleSaveUserForm = async (e: React.FormEvent) => {
@@ -1271,7 +1414,7 @@ export default function WarungMakEnotPage() {
         });
       } else {
         if (!userFormPin || !/^\d{4,6}$/.test(userFormPin)) {
-          throw new Error('Kasir wajib memiliki PIN 4 sampai 6 angka.');
+          throw new Error('Setiap pengguna wajib memiliki PIN 4 sampai 6 angka untuk login.');
         }
         const newId = crypto.randomUUID();
         const created: ledger.AppUserRecord = {
@@ -1290,7 +1433,7 @@ export default function WarungMakEnotPage() {
         });
       }
       resetUserForm();
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
@@ -1307,7 +1450,7 @@ export default function WarungMakEnotPage() {
       const existing = users.find((x) => x.id === u.id);
       if (!existing) throw new Error('Pengguna tidak ditemukan.');
       await ledger.saveAppUser(user, { ...existing, isActive: !u.isActive });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
@@ -1333,7 +1476,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Transaksi ${cancelTargetTx.invoiceNumber} telah dibatalkan dan dicatat ke AuditLog.`,
       });
-      await fetchWarungState();
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       setOwnerFeedback({
         type: 'error',
@@ -1380,7 +1523,7 @@ export default function WarungMakEnotPage() {
               {storeSettings.storeName}
             </h1>
             <p className="text-sm text-[#475569]">
-              Sistem Kasir & Pembukuan Harian
+              {STORE_ADDRESS}
             </p>
           </div>
 
@@ -1402,154 +1545,64 @@ export default function WarungMakEnotPage() {
             </div>
           )}
 
-          <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl bg-[#F8FAFC] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setLoginMode('pin');
-                setAuthError(null);
-              }}
-              className={`touch-target rounded-lg py-2.5 text-sm font-bold ${
-                loginMode === 'pin'
-                  ? 'bg-[#2563EB] text-white shadow-sm'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              🔢 Masuk PIN
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLoginMode('email');
-                setAuthError(null);
-              }}
-              className={`touch-target rounded-lg py-2.5 text-sm font-bold ${
-                loginMode === 'email'
-                  ? 'bg-[#2563EB] text-white shadow-sm'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              🔑 Login Email Owner
-            </button>
-          </div>
-
-          {loginMode === 'pin' ? (
-            <div>
-              <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] py-3 text-center">
-                <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#475569]">
-                  Masukkan PIN Anda (4–6 Angka)
-                </p>
-                <div className="tabular-nums h-9 text-3xl font-extrabold tracking-[0.35em] text-[#0F172A]">
-                  {pinInput ? '•'.repeat(pinInput.length) : '— — — —'}
-                </div>
+          <div>
+            <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] py-3 text-center">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                Masukkan PIN Anda (4–6 Angka)
+              </p>
+              <div className="tabular-nums h-9 text-3xl font-extrabold tracking-[0.35em] text-[#0F172A]">
+                {pinInput ? '•'.repeat(pinInput.length) : '— — — —'}
               </div>
+            </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-                  <button
-                    key={digit}
-                    type="button"
-                    onClick={() => {
-                      if (pinInput.length < 6) {
-                        setPinInput((prev) => prev + digit);
-                        setAuthError(null);
-                      }
-                    }}
-                    className="touch-target tabular-nums h-14 rounded-xl border border-[#E2E8F0] bg-white text-xl font-extrabold text-[#0F172A] shadow-sm hover:bg-slate-50"
-                  >
-                    {digit}
-                  </button>
-                ))}
+            <div className="grid grid-cols-3 gap-2.5">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                 <button
-                  type="button"
-                  onClick={() => {
-                    setPinInput('');
-                    setAuthError(null);
-                  }}
-                  className="touch-target h-14 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-[#DC2626] hover:bg-red-100"
-                >
-                  Hapus
-                </button>
-                <button
+                  key={digit}
                   type="button"
                   onClick={() => {
                     if (pinInput.length < 6) {
-                      setPinInput((prev) => prev + '0');
+                      setPinInput((prev) => prev + digit);
                       setAuthError(null);
                     }
                   }}
                   className="touch-target tabular-nums h-14 rounded-xl border border-[#E2E8F0] bg-white text-xl font-extrabold text-[#0F172A] shadow-sm hover:bg-slate-50"
                 >
-                  0
+                  {digit}
                 </button>
-                <button
-                  type="button"
-                  disabled={isLoading || pinInput.length < 4}
-                  onClick={() => handlePinLogin()}
-                  className="touch-target h-14 rounded-xl bg-[#16A34A] text-sm font-extrabold text-white shadow hover:bg-green-700 disabled:opacity-50"
-                >
-                  Masuk →
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleEmailLogin} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="owner-email"
-                  className="mb-1 block text-xs font-bold text-[#0F172A]"
-                >
-                  Email Owner *
-                </label>
-                <input
-                  id="owner-email"
-                  type="email"
-                  required
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="Masukkan email Owner"
-                  aria-errormessage="owner-email-err"
-                  className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
-                />
-                <div id="owner-email-err" className="field-error-msg">
-                  <span aria-hidden="true">⚠️</span> Masukkan alamat email Owner
-                  yang valid.
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="owner-password"
-                  className="mb-1 block text-xs font-bold text-[#0F172A]"
-                >
-                  Password *
-                </label>
-                <input
-                  id="owner-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="Masukkan password"
-                  aria-errormessage="owner-pass-err"
-                  className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
-                />
-                <div id="owner-pass-err" className="field-error-msg">
-                  <span aria-hidden="true">⚠️</span> Password minimal 6 karakter
-                  wajib diisi.
-                </div>
-              </div>
-
+              ))}
               <button
-                type="submit"
-                disabled={isLoading}
-                className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white shadow hover:bg-blue-700"
+                type="button"
+                onClick={() => {
+                  setPinInput('');
+                  setAuthError(null);
+                }}
+                className="touch-target h-14 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-[#DC2626] hover:bg-red-100"
               >
-                Masuk Dashboard Owner
+                Hapus
               </button>
-            </form>
-          )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (pinInput.length < 6) {
+                    setPinInput((prev) => prev + '0');
+                    setAuthError(null);
+                  }
+                }}
+                className="touch-target tabular-nums h-14 rounded-xl border border-[#E2E8F0] bg-white text-xl font-extrabold text-[#0F172A] shadow-sm hover:bg-slate-50"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                disabled={isLoading || pinInput.length < 4}
+                onClick={() => handlePinLogin()}
+                className="touch-target h-14 rounded-xl bg-[#16A34A] text-sm font-extrabold text-white shadow hover:bg-green-700 disabled:opacity-50"
+              >
+                Masuk →
+              </button>
+            </div>
+          </div>
         </div>
       </main>
     );
@@ -1560,7 +1613,7 @@ export default function WarungMakEnotPage() {
   // ============================================================================
   return (
     <IdleTimeoutProvider
-      timeoutMs={idleTimeoutMinutes * 60 * 1000}
+      timeoutMs={3 * 60 * 1000}
       isAuthenticated={Boolean(user)}
       onBeforeLock={preserveDraftCartToSessionStorage}
       onIdleLock={handleIdleLock}
@@ -1582,7 +1635,7 @@ export default function WarungMakEnotPage() {
         >
           <div className="mx-auto max-w-7xl">
             {user.role === 'owner' ? (
-              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F8FAFC] p-1 sm:grid-cols-6">
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F8FAFC] p-1 sm:grid-cols-7">
                 <button
                   type="button"
                   onClick={() => setActiveTab('owner')}
@@ -1633,6 +1686,18 @@ export default function WarungMakEnotPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('guide')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'guide'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>📖</span>
+                  <span className="truncate">Panduan</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('cash')}
                   className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
                     activeTab === 'cash'
@@ -1657,7 +1722,7 @@ export default function WarungMakEnotPage() {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F8FAFC] p-1">
+              <div className="grid grid-cols-5 gap-1 rounded-xl bg-[#F8FAFC] p-1">
                 <button
                   type="button"
                   onClick={() => setActiveTab('pos')}
@@ -1708,6 +1773,18 @@ export default function WarungMakEnotPage() {
                   <span>📘</span>
                   <span className="truncate">Tutup Buku</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('guide')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'guide'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>📖</span>
+                  <span className="truncate">Panduan</span>
+                </button>
               </div>
             )}
           </div>
@@ -1727,6 +1804,87 @@ export default function WarungMakEnotPage() {
                   >
                     ⚠️ Buku hari ini sudah ditutup. Hubungi Owner jika perlu
                     membuka kembali buku.
+                  </div>
+                )}
+
+                {/* Quick Search Menu */}
+                <div className="mb-2.5">
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#475569]">
+                      🔍
+                    </span>
+                    <input
+                      id="menu-quick-search"
+                      type="text"
+                      value={menuSearchInput}
+                      onChange={(e) => setMenuSearchInput(e.target.value)}
+                      placeholder="Cari menu… (mis. kopi, soto, es teh)"
+                      aria-label="Cari menu cepat"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white py-2.5 pl-9 pr-9 text-sm font-semibold text-[#0F172A] placeholder:font-medium placeholder:text-[#94A3B8]"
+                    />
+                    {menuSearchInput && (
+                      <button
+                        type="button"
+                        onClick={() => setMenuSearchInput('')}
+                        aria-label="Bersihkan pencarian"
+                        className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-bold text-[#475569]"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  {menuSearchInput && (
+                    <p className="mt-1 text-[11px] font-semibold text-[#475569]">
+                      {filteredMenu.length} menu cocok untuk "
+                      {menuSearchInput.trim()}"
+                    </p>
+                  )}
+                </div>
+
+                {/* Quick Access: Sering Dibeli (pola pembelian) */}
+                {frequentMenu.length > 0 && !menuSearchInput && (
+                  <div className="mb-3">
+                    <p className="mb-1.5 flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-[#EA580C]">
+                      ⚡ Sering Dibeli
+                    </p>
+                    <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                      {frequentMenu.map((item) => {
+                        const inCartFav = cart.find(
+                          (c) => c.menuItemId === item.id
+                        );
+                        return (
+                          <button
+                            key={`fav-${item.id}`}
+                            type="button"
+                            disabled={currentBook?.status === 'closed'}
+                            onClick={() => addMenuToCart(item)}
+                            className={`touch-target flex w-28 shrink-0 flex-col rounded-xl border p-2 text-left transition active:scale-95 ${
+                              inCartFav
+                                ? 'border-2 border-[#2563EB] bg-blue-50/50'
+                                : 'border-[#FDBA74] bg-amber-50/70'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1">
+                              {item.imageUrl?.startsWith('data:image/svg') ? (
+                                <img
+                                  src={item.imageUrl}
+                                  alt=""
+                                  className="h-6 w-6 rounded-md"
+                                />
+                              ) : (
+                                <span className="text-base">🍲</span>
+                              )}
+                              <span className="line-clamp-2 flex-1 text-[11px] font-extrabold leading-tight text-[#0F172A]">
+                                {item.name}
+                              </span>
+                            </span>
+                            <span className="tabular-nums mt-1 text-[11px] font-extrabold text-[#16A34A]">
+                              {formatRupiah(item.salePrice)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -2016,7 +2174,7 @@ export default function WarungMakEnotPage() {
                           enterKeyHint="done"
                           value={formatThousands(paidAmountInput)}
                           onChange={(e) =>
-                            setPaidAmountInput(e.target.value.replace(/\D/g, ''))
+                            setPaidAmountInput(parseDigits(e.target.value))
                           }
                           placeholder="Ketik nominal uang diterima"
                           aria-errormessage="pos-paid-error"
@@ -2184,24 +2342,111 @@ export default function WarungMakEnotPage() {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
                 <div>
                   <h2 className="text-lg font-extrabold text-[#0F172A]">
-                    Daftar Transaksi Berjalan Hari Ini ({currentBook?.bookDate ?? '—'})
+                    Daftar Transaksi Berjalan
                   </h2>
                   <p className="text-xs text-[#475569]">
-                    Catatan nota pesanan pelanggan yang sudah dilayani pada shift/buku hari ini
+                    Catatan nota pesanan pelanggan berdasarkan filter hari, bulan, dan tahun
                   </p>
                 </div>
                 <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
-                  {transactions.filter((t) => t.status === 'paid').length} Transaksi Lunas
+                  {filteredTransactions.filter((t) => t.status === 'paid').length} Transaksi Lunas
                 </span>
               </div>
 
-              {transactions.length === 0 ? (
+              <div className="mb-4 flex flex-wrap items-end gap-2">
+                <div>
+                  <label
+                    htmlFor="tx-filter-day"
+                    className="mb-1 block text-xs font-bold text-[#0F172A]"
+                  >
+                    Hari (Tanggal)
+                  </label>
+                  <select
+                    id="tx-filter-day"
+                    value={txFilter.day}
+                    onChange={(e) =>
+                      setTxFilter((prev) => ({ ...prev, day: e.target.value }))
+                    }
+                    className="tabular-nums rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                  >
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={String(d)}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="tx-filter-month"
+                    className="mb-1 block text-xs font-bold text-[#0F172A]"
+                  >
+                    Bulan
+                  </label>
+                  <select
+                    id="tx-filter-month"
+                    value={txFilter.month}
+                    onChange={(e) =>
+                      setTxFilter((prev) => ({ ...prev, month: e.target.value }))
+                    }
+                    className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                  >
+                    {monthOptions.map((name, idx) => (
+                      <option key={name} value={String(idx + 1)}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="tx-filter-year"
+                    className="mb-1 block text-xs font-bold text-[#0F172A]"
+                  >
+                    Tahun
+                  </label>
+                  <select
+                    id="tx-filter-year"
+                    value={txFilter.year}
+                    onChange={(e) =>
+                      setTxFilter((prev) => ({ ...prev, year: e.target.value }))
+                    }
+                    className="tabular-nums rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                  >
+                    {yearOptions.map((y) => (
+                      <option key={y} value={String(y)}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    setTxFilter({
+                      day: String(now.getDate()),
+                      month: String(now.getMonth() + 1),
+                      year: String(now.getFullYear()),
+                    });
+                  }}
+                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-extrabold text-[#2563EB] transition hover:bg-blue-50"
+                >
+                  Hari Ini
+                </button>
+              </div>
+
+              {txFilterLoading ? (
                 <p className="rounded-xl border border-dashed border-[#E2E8F0] p-8 text-center text-sm text-[#475569]">
-                  Belum ada transaksi tercatat pada hari ini.
+                  Memuat riwayat transaksi...
+                </p>
+              ) : filteredTransactions.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#E2E8F0] p-8 text-center text-sm text-[#475569]">
+                  Tidak ada transaksi pada {txFilter.day} {monthOptions[Number(txFilter.month) - 1]} {txFilter.year}.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {transactions.map((tx) => (
+                  {filteredTransactions.map((tx) => (
                     <button
                       key={tx.id}
                       type="button"
@@ -2264,6 +2509,107 @@ export default function WarungMakEnotPage() {
           )}
 
           {/* ==================================================================
+              VIEW PANDUAN PRAKTIK BAIK PEMBUKUAN (OWNER & KASIR)
+          ================================================================== */}
+          {activeTab === 'guide' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-6">
+                <h2 className="mb-1 text-lg font-extrabold text-[#0F172A]">
+                  📋 Panduan Tutup Buku yang Benar
+                </h2>
+                <p className="mb-4 text-xs text-[#475569]">
+                  Praktik baik pembukuan harian Warung Mak Enot. Ikuti urutan ini
+                  setiap hari agar angka selalu klop dan laporan akurat.
+                </p>
+
+                <ol className="space-y-3 text-sm text-[#0F172A]">
+                  {[
+                    'Buka buku pagi hari: hitung uang kembalian awal di laci dan masukkan sebagai Modal Awal Laci. Angka ini dasar seluruh perhitungan hari itu — jangan menebak.',
+                    'Setiap belanja (bahan, gas, es, plastik) langsung catat di Kas Harian sebagai Kas Keluar, pilih kategori yang benar, tulis keterangan jelas. Jangan menumpuk nota tanpa dicatat.',
+                    'Setiap penjualan dicatat lewat Kasir POS — jangan ada penjualan yang hanya dicatat di kertas terpisah. Jika ada kesalahan input, jangan dihapus: minta Owner membatalkan nota dengan alasan (semua tercatat di AuditLog).',
+                    'Uang QRIS masuk ke rekening: jika ada transfer dari rekening QRIS ke tunai/dipakai belanja, catat sebagai Kas Keluar dengan sumber "Rekening QRIS / Bank" agar saldo QRIS tidak selisih.',
+                    'Sebelum menutup buku, pastikan semua transaksi dan kas harian sudah tercatat dan tidak ada yang tertinggal di HP/walet.',
+                    'Hitung uang fisik di laci lembar per lembar, isi "Uang Fisik Akhir". Cek aplikasi QRIS/bank, isi "Mutasi QRIS Masuk" sesuai mutasi hari buku tersebut (bukan total saldo rekening).',
+                    'Bandingkan dengan Expected Cash & Expected QRIS. Jika selisih, WAJIB isi Catatan Penjelasan Selisih — tulis penyebab sebenarnya (kembalian kurang, uang pribadi terpakai, dsb).',
+                    'Kunci & tutup buku. Setelah ditutup, data hari itu terkunci. Hanya Owner yang bisa membuka kembali dengan alasan, dan semua aksi tercatat.',
+                  ].map((step, i) => (
+                    <li key={i} className="flex gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-xs font-extrabold text-white">
+                        {i + 1}
+                      </span>
+                      <span className="leading-relaxed">{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+
+              <section className="space-y-6 lg:col-span-6">
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+                  <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
+                    🧮 Cara Sistem Menghitung (Rumus Baku)
+                  </h3>
+                  <ul className="space-y-3 text-xs leading-relaxed text-[#0F172A]">
+                    <li>
+                      <strong>Uang Seharusnya di Laci (Expected Cash)</strong> =
+                      Modal Awal + Penjualan Tunai + Kas Masuk − Kas Keluar (laci)
+                    </li>
+                    <li>
+                      <strong>Saldo QRIS Seharusnya</strong> = Penjualan QRIS +
+                      Mutasi QRIS Masuk − Mutasi QRIS Keluar
+                    </li>
+                    <li>
+                      <strong>Selisih</strong> = Uang Fisik Dihitung − Angka Seharusnya.
+                      Positif = lebih, negatif = kurang, nol = klop.
+                    </li>
+                    <li>
+                      <strong>Total Penjualan</strong> = penjualan lunas tunai + QRIS
+                      (nota dibatalkan tidak ikut dihitung).
+                    </li>
+                    <li>
+                      <strong>Total Beban</strong> = Kas Keluar kategori Belanja Bahan,
+                      Operasional, dan Lainnya. <em>Tambah Modal</em> (setoran/tarik
+                      modal, pindah uang antar kas) <strong>bukan beban</strong> dan
+                      tidak mengurangi laba.
+                    </li>
+                    <li>
+                      <strong>Laba Bersih</strong> = Total Penjualan − Total Beban.
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 shadow-sm">
+                  <h3 className="mb-3 text-base font-extrabold text-[#16A34A]">
+                    ✅ Praktik Baik untuk Kasir
+                  </h3>
+                  <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                    <li>Catat semua penjualan lewat aplikasi, tidak ada penjualan luar catatan.</li>
+                    <li>Kembalian dihitung dari angka aplikasi, bukan perkiraan.</li>
+                    <li>Belanja harian dicatat saat itu juga, lengkap dengan keterangan.</li>
+                    <li>Uang pribadi jangan dicampur dengan uang warung.</li>
+                    <li>Sebelum tutup buku, siapkan uang laci rapi per pecahan agar hitungan cepat dan tepat.</li>
+                    <li>Lupa PIN atau salah input? Laporkan ke Owner — jangan coba akali sendiri.</li>
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-5 shadow-sm">
+                  <h3 className="mb-3 text-base font-extrabold text-[#2563EB]">
+                    👔 Praktik Baik untuk Owner
+                  </h3>
+                  <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                    <li>Tutup buku setiap hari, jangan digabung beberapa hari sekaligus — satu buku = satu hari.</li>
+                    <li>Verifikasi hitungan kasir secara acak: hitung ulang laci, cek mutasi rekening QRIS.</li>
+                    <li>Selisih yang berulang adalah sinyal: selidiki penyebabnya, jangan biarkan catatan selisih kosong.</li>
+                    <li>Batalkan nota hanya dengan alasan yang jelas; sistem menyimpan siapa yang membatalkan dan kapan.</li>
+                    <li>Buka kembali buku yang sudah ditutup hanya untuk koreksi nyata, dengan alasan tercatat.</li>
+                    <li>Gunakan rekap per menu (porsi terjual & pendapatan) untuk menilai menu mana yang menguntungkan.</li>
+                    <li>Laba bersih di buku adalah kas + QRIS hari itu dikurangi beban — cocokkan dengan uang yang benar-benar ada sebelum dipakai mengambil keuntungan.</li>
+                  </ul>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ==================================================================
               VIEW KAS MASUK / KELUAR (BELANJA HARIAN)
           ================================================================== */}
           {activeTab === 'cash' && (
@@ -2294,7 +2640,10 @@ export default function WarungMakEnotPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setMovementType('cash_out')}
+                      onClick={() => {
+                        setMovementType('cash_out');
+                        setMovementCategory('belanja_bahan');
+                      }}
                       className={`touch-target rounded-xl border py-2.5 text-xs font-extrabold ${
                         movementType === 'cash_out'
                           ? 'border-[#DC2626] bg-red-50 text-[#DC2626]'
@@ -2363,10 +2712,18 @@ export default function WarungMakEnotPage() {
                         }
                         className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-bold text-[#0F172A]"
                       >
-                        <option value="belanja_bahan">Belanja Bahan</option>
-                        <option value="operasional">Operasional Warung</option>
-                        <option value="modal_tambahan">Tambah Modal</option>
-                        <option value="lainnya">Lainnya</option>
+                        {movementType === 'cash_in' ? (
+                          <option value="modal_tambahan">Tambah Modal</option>
+                        ) : (
+                          <>
+                            <option value="belanja_bahan">Belanja Bahan</option>
+                            <option value="operasional">Operasional Warung</option>
+                            <option value="lainnya">Lainnya (beban)</option>
+                            <option value="modal_tambahan">
+                              Tarik Modal / Pindah Kas (bukan beban)
+                            </option>
+                          </>
+                        )}
                       </select>
                     </div>
                   </div>
@@ -2380,13 +2737,14 @@ export default function WarungMakEnotPage() {
                     </label>
                     <input
                       id="cash-amount"
-                      type="number"
+                      type="text"
                       inputMode="numeric"
                       enterKeyHint="done"
                       required
-                      min={1}
-                      value={movementAmount}
-                      onChange={(e) => setMovementAmount(e.target.value)}
+                      value={formatThousands(movementAmount)}
+                      onChange={(e) =>
+                        setMovementAmount(parseDigits(e.target.value))
+                      }
                       placeholder="Masukkan nominal Rupiah"
                       aria-errormessage="cash-amount-err"
                       className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-bold text-[#0F172A]"
@@ -2437,7 +2795,7 @@ export default function WarungMakEnotPage() {
                   </h3>
                   {currentBook && (
                     <span className="tabular-nums text-xs font-bold text-[#DC2626]">
-                      Total Keluar:{' '}
+                      Total Beban:{' '}
                       {formatRupiah(currentBook.totalExpenseAmount)}
                     </span>
                   )}
@@ -2475,7 +2833,16 @@ export default function WarungMakEnotPage() {
                               </span>
                             </td>
                             <td className="py-3 px-3 text-xs font-semibold text-[#475569]">
-                              <div>{m.category}</div>
+                              <div>
+                                {
+                                  {
+                                    belanja_bahan: 'Belanja Bahan',
+                                    operasional: 'Operasional',
+                                    modal_tambahan: 'Tambah / Tarik Modal',
+                                    lainnya: 'Lainnya',
+                                  }[m.category]
+                                }
+                              </div>
                               <div className="text-[11px] text-slate-400">
                                 {m.source === 'cash_drawer'
                                   ? 'Laci Tunai'
@@ -2583,18 +2950,23 @@ export default function WarungMakEnotPage() {
                       </label>
                       <input
                         id="actual-cash-input"
-                        type="number"
+                        type="text"
                         inputMode="numeric"
                         enterKeyHint="done"
                         required
-                        min={0}
                         disabled={currentBook.status === 'closed'}
-                        value={actualCashInput}
-                        onChange={(e) => setActualCashInput(e.target.value)}
+                        value={formatThousands(actualCashInput)}
+                        onChange={(e) =>
+                          setActualCashInput(parseDigits(e.target.value))
+                        }
                         className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
                       />
                       <div className="mt-2">
-                        {liveCashDiff === 0 ? (
+                        {!hasActualCashInput ? (
+                          <span className="text-xs font-semibold text-[#475569]">
+                            Isi hasil hitung fisik uang laci.
+                          </span>
+                        ) : liveCashDiff === 0 ? (
                           <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-[#16A34A]">
                             ✓ Uang Sesuai (Pas) — Rp 0
                           </span>
@@ -2615,22 +2987,27 @@ export default function WarungMakEnotPage() {
                         htmlFor="actual-qris-input"
                         className="mb-1 block text-xs font-bold text-[#0F172A]"
                       >
-                        Mutasi QRIS Masuk (Cek Aplikasi QRIS) *
+                        Mutasi QRIS Bersih Hari Ini (Masuk − Keluar) *
                       </label>
                       <input
                         id="actual-qris-input"
-                        type="number"
+                        type="text"
                         inputMode="numeric"
                         enterKeyHint="done"
                         required
-                        min={0}
                         disabled={currentBook.status === 'closed'}
-                        value={actualQrisInput}
-                        onChange={(e) => setActualQrisInput(e.target.value)}
+                        value={formatThousands(actualQrisInput)}
+                        onChange={(e) =>
+                          setActualQrisInput(parseDigits(e.target.value))
+                        }
                         className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
                       />
                       <div className="mt-2">
-                        {liveQrisDiff === 0 ? (
+                        {!hasActualQrisInput ? (
+                          <span className="text-xs font-semibold text-[#475569]">
+                            Isi mutasi QRIS hari ini dari aplikasi bank/QRIS.
+                          </span>
+                        ) : liveQrisDiff === 0 ? (
                           <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-[#16A34A]">
                             ✓ Uang Sesuai (Pas) — Rp 0
                           </span>
@@ -2717,14 +3094,13 @@ export default function WarungMakEnotPage() {
                           </label>
                           <input
                             id="new-book-cash"
-                            type="number"
+                            type="text"
                             inputMode="numeric"
                             enterKeyHint="done"
-                            min={0}
                             required
-                            value={openingCashInput}
+                            value={formatThousands(openingCashInput)}
                             onChange={(e) =>
-                              setOpeningCashInput(e.target.value)
+                              setOpeningCashInput(parseDigits(e.target.value))
                             }
                             placeholder="0"
                             className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
@@ -2825,7 +3201,7 @@ export default function WarungMakEnotPage() {
                     {formatRupiah(currentBook.totalExpenseAmount)}
                   </p>
                   <p className="mt-1 text-xs text-[#475569]">
-                    Total belanja bahan & operasional
+                    Total beban: belanja bahan, operasional & lainnya
                   </p>
                 </div>
 
@@ -2909,11 +3285,55 @@ export default function WarungMakEnotPage() {
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                 <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
                   <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
-                    Detail Nota Transaksi & Pembatalan ({transactions.length})
+                    Detail Nota Transaksi & Pembatalan ({filteredTransactions.length})
                   </h3>
-                  {transactions.length === 0 ? (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filter hari"
+                      value={txFilter.day}
+                      onChange={(e) =>
+                        setTxFilter((prev) => ({ ...prev, day: e.target.value }))
+                      }
+                      className="tabular-nums rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs font-bold"
+                    >
+                      {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={String(d)}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter bulan"
+                      value={txFilter.month}
+                      onChange={(e) =>
+                        setTxFilter((prev) => ({ ...prev, month: e.target.value }))
+                      }
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs font-bold"
+                    >
+                      {monthOptions.map((name, idx) => (
+                        <option key={name} value={String(idx + 1)}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter tahun"
+                      value={txFilter.year}
+                      onChange={(e) =>
+                        setTxFilter((prev) => ({ ...prev, year: e.target.value }))
+                      }
+                      className="tabular-nums rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs font-bold"
+                    >
+                      {yearOptions.map((y) => (
+                        <option key={y} value={String(y)}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {filteredTransactions.length === 0 ? (
                     <p className="text-xs text-[#475569]">
-                      Belum ada transaksi tercatat hari ini.
+                      Tidak ada transaksi pada filter hari/bulan/tahun yang dipilih.
                     </p>
                   ) : (
                     <div className="overflow-x-auto">
@@ -2928,7 +3348,7 @@ export default function WarungMakEnotPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E2E8F0]">
-                          {transactions.map((tx) => (
+                          {filteredTransactions.map((tx) => (
                             <tr key={tx.id}>
                               <td className="tabular-nums py-2.5 pr-2 font-bold text-[#0F172A]">
                                 {tx.invoiceNumber}
@@ -3101,14 +3521,15 @@ export default function WarungMakEnotPage() {
                       </label>
                       <input
                         id="menu-form-price"
-                        type="number"
+                        type="text"
                         inputMode="numeric"
                         enterKeyHint="done"
                         required
-                        min={500}
-                        value={menuFormPrice}
-                        onChange={(e) => setMenuFormPrice(e.target.value)}
-                        placeholder="Contoh: 15000"
+                        value={formatThousands(menuFormPrice)}
+                        onChange={(e) =>
+                          setMenuFormPrice(parseDigits(e.target.value))
+                        }
+                        placeholder="Contoh: 15.000"
                         className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-extrabold text-[#16A34A]"
                       />
                     </div>
@@ -3180,12 +3601,19 @@ export default function WarungMakEnotPage() {
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
-                            const dataUri = await compressImageFileToDataUri(
-                              file,
-                              480,
-                              360
-                            );
-                            setMenuFormUploadedDataUri(dataUri);
+                            try {
+                              const dataUri = await compressImageFileToDataUri(
+                                file,
+                                480,
+                                360
+                              );
+                              setMenuFormUploadedDataUri(dataUri);
+                            } catch (err) {
+                              setMenuFeedback({
+                                type: 'error',
+                                text: err instanceof Error ? err.message : 'Gagal memproses gambar.',
+                              });
+                            }
                           }}
                           className="block w-full text-xs text-[#475569] file:mr-3 file:rounded-lg file:border-0 file:bg-[#2563EB] file:px-3 file:py-2 file:text-xs file:font-bold file:text-white"
                         />
@@ -3398,12 +3826,19 @@ export default function WarungMakEnotPage() {
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        const dataUri = await compressImageFileToDataUri(
-                          file,
-                          800,
-                          800
-                        );
-                        setQrisPreviewDataUri(dataUri);
+                        try {
+                          const dataUri = await compressImageFileToDataUri(
+                            file,
+                            800,
+                            800
+                          );
+                          setQrisPreviewDataUri(dataUri);
+                        } catch (err) {
+                          setSettingsFeedback({
+                            type: 'error',
+                            text: err instanceof Error ? err.message : 'Gagal memproses gambar QRIS.',
+                          });
+                        }
                       }}
                       className="block w-full text-xs text-[#475569] file:mr-3 file:rounded-xl file:border-0 file:bg-[#2563EB] file:px-4 file:py-2.5 file:text-xs file:font-extrabold file:text-white"
                     />
@@ -3519,7 +3954,7 @@ export default function WarungMakEnotPage() {
                         inputMode="numeric"
                         enterKeyHint="done"
                         maxLength={6}
-                        required={!editingUserId && userFormRole === 'cashier'}
+                        required={!editingUserId}
                         value={userFormPin}
                         onChange={(e) =>
                           setUserFormPin(e.target.value.replace(/\D/g, ''))
@@ -3534,7 +3969,7 @@ export default function WarungMakEnotPage() {
                         htmlFor="user-form-email"
                         className="mb-1 block text-xs font-bold text-[#0F172A]"
                       >
-                        Email (Khusus Owner)
+                        Email (Opsional)
                       </label>
                       <input
                         id="user-form-email"
@@ -3542,25 +3977,6 @@ export default function WarungMakEnotPage() {
                         value={userFormEmail}
                         onChange={(e) => setUserFormEmail(e.target.value)}
                         placeholder="Opsional untuk kasir"
-                        className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="user-form-pass"
-                        className="mb-1 block text-xs font-bold text-[#0F172A]"
-                      >
-                        Password Email
-                      </label>
-                      <input
-                        id="user-form-pass"
-                        type="password"
-                        value={userFormPassword}
-                        onChange={(e) => setUserFormPassword(e.target.value)}
-                        placeholder={
-                          editingUserId ? 'Kosongkan jika tetap' : 'Min. 6 karakter'
-                        }
                         className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
                       />
                     </div>
@@ -3677,7 +4093,11 @@ export default function WarungMakEnotPage() {
             <div className="tabular-nums my-4 space-y-1.5 rounded-xl bg-[#F8FAFC] p-3.5 text-xs">
               <div className="flex justify-between">
                 <span>Uang Fisik Tunai di Laci:</span>
-                <strong>{formatRupiah(parsedActualCash)}</strong>
+                <strong>
+                  {hasActualCashInput
+                    ? formatRupiah(parsedActualCash)
+                    : 'BELUM DIISI'}
+                </strong>
               </div>
               <div className="flex justify-between">
                 <span>Selisih Tunai:</span>
@@ -3694,8 +4114,12 @@ export default function WarungMakEnotPage() {
                 </strong>
               </div>
               <div className="flex justify-between">
-                <span>Mutasi QRIS Masuk:</span>
-                <strong>{formatRupiah(parsedActualQris)}</strong>
+                <span>Mutasi QRIS Bersih Hari Ini:</span>
+                <strong>
+                  {hasActualQrisInput
+                    ? formatRupiah(parsedActualQris)
+                    : 'BELUM DIISI'}
+                </strong>
               </div>
               <div className="flex justify-between">
                 <span>Selisih QRIS:</span>
@@ -3856,10 +4280,10 @@ export default function WarungMakEnotPage() {
               <div id="receipt-print-root" className="thermal-receipt">
                 <div className="tr-center">
                   <div className="tr-store">{storeSettings.storeName}</div>
+                  <div className="tr-address">{STORE_ADDRESS}</div>
                   {storeSettings.qrisNmid && (
                     <div className="tr-muted">NMID: {storeSettings.qrisNmid}</div>
                   )}
-                  <div className="tr-muted">{storeSettings.qrisMerchantName}</div>
                   <div className="tr-dash" />
                   <div className="tr-line">
                     <span>{receiptTx.invoiceNumber}</span>

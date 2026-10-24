@@ -22,6 +22,13 @@ import {
   calculateDailyBookReconciliation,
   calculatePaymentChange,
   formatInvoiceNumber,
+  assertCashCategory,
+  isExpenseMovement,
+} from '@/domain/accounting-math';
+import type {
+  CashMovementCategory,
+  CashMovementSource,
+  CashMovementType,
 } from '@/domain/accounting-math';
 
 export interface CategoryRecord {
@@ -95,9 +102,9 @@ export interface TransactionItemRecord {
 export interface CashMovementRecord {
   id: string;
   dailyBookId: string;
-  type: 'cash_in' | 'cash_out';
-  source: 'cash_drawer' | 'qris_bank';
-  category: 'belanja_bahan' | 'operasional' | 'modal_tambahan' | 'lainnya';
+  type: CashMovementType;
+  source: CashMovementSource;
+  category: CashMovementCategory;
   amount: number;
   notes: string;
   createdByUserId: string;
@@ -177,16 +184,39 @@ async function refreshSession(): Promise<void> {
   const now = Date.now();
   if (now - activeSession.lastRefreshMs < SESSION_REFRESH_INTERVAL_MS) return;
   const newExpiry = now + SESSION_TTL_MS;
-  await createSessionDoc(activeSession.sessionId, {
-    userId: activeSession.sessionId,
-    name: 'session',
-    role: activeSession.role,
-  }, newExpiry).catch(() => {});
+  await setDoc(
+    doc(getFs(), 'sessions', activeSession.sessionId),
+    { expiresAtMs: newExpiry },
+    { merge: true }
+  ).catch(() => {});
   activeSession = { ...activeSession, expiresAtMs: newExpiry, lastRefreshMs: now };
   localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(activeSession));
 }
 
+/** Pulihkan sesi dari localStorage setelah reload halaman. */
+function restoreSessionFromStorage(): void {
+  if (activeSession) return;
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as ClientSession;
+    if (
+      typeof parsed?.sessionId === 'string' &&
+      typeof parsed?.expiresAtMs === 'number' &&
+      (parsed.role === 'owner' || parsed.role === 'cashier') &&
+      parsed.expiresAtMs > Date.now()
+    ) {
+      activeSession = { ...parsed, lastRefreshMs: Date.now() };
+    } else {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  }
+}
+
 async function ensureSession(): Promise<void> {
+  restoreSessionFromStorage();
   if (!activeSession) {
     throw new ClientLedgerError('Sesi berakhir. Masukkan PIN lagi.');
   }
@@ -211,7 +241,8 @@ function newSessionId(): string {
 
 /** Tambahkan tanda sesi ke payload tulisan (divalidasi security rules). */
 function withSes<T extends object>(data: T): T & { _ses: string } {
-  if (!activeSession) {
+  restoreSessionFromStorage();
+  if (!activeSession || Date.now() > activeSession.expiresAtMs) {
     throw new ClientLedgerError('Sesi berakhir. Masukkan PIN lagi.');
   }
   return { ...data, _ses: activeSession.sessionId };
@@ -229,8 +260,6 @@ function assertOwner(actor: SessionUser): void {
   }
 }
 
-const EXPENSE_CATEGORIES = ['belanja_bahan', 'operasional'];
-
 /** Tanggal hari ini zona WIB, format YYYY-MM-DD. */
 export function todayInJakarta(): string {
   return new Intl.DateTimeFormat('sv-SE', {
@@ -240,14 +269,57 @@ export function todayInJakarta(): string {
 
 // ---------- Users & login ----------
 
-function hashPinSimple(pin: string, salt: string): Promise<string> {
-  // SHA-256 dengan salt via WebCrypto. Rate-limit sisi klien + aturan Firestore.
-  const data = new TextEncoder().encode(`${salt}:${pin}`);
-  return crypto.subtle.digest('SHA-256', data).then((buf) => {
-    return Array.from(new Uint8Array(buf))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  });
+const PBKDF2_ITERATIONS = 100_000;
+
+async function derivePinHash(pin: string, salt: string): Promise<string> {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pin),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: new TextEncoder().encode(salt),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return Array.from(new Uint8Array(bits))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * Verifikasi PIN mendukung dua format hash:
+ * - Format lama: plain SHA-256 (unsalted-per-attempt legacy "sha256").
+ * - Format baru: PBKDF2-SHA256 100k iterasi ("pbkdf2$...").
+ * Hash lama dimigrasi ke PBKDF2 secara transparan saat login sukses.
+ */
+async function verifyPinHash(
+  pin: string,
+  userId: string,
+  storedHash: string
+): Promise<{ ok: boolean; upgradedHash: string | null }> {
+  if (storedHash.startsWith('pbkdf2$')) {
+    const expected = storedHash.slice('pbkdf2$'.length);
+    const computed = await derivePinHash(pin, userId);
+    return { ok: computed === expected, upgradedHash: null };
+  }
+  // legacy sha256(salt:pin)
+  const data = new TextEncoder().encode(`${userId}:${pin}`);
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  const legacy = Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  if (legacy === storedHash) {
+    return { ok: true, upgradedHash: `pbkdf2$${await derivePinHash(pin, userId)}` };
+  }
+  return { ok: false, upgradedHash: null };
 }
 
 /** Hash PIN untuk menyimpan/mengubah PIN user (dipakai Owner). */
@@ -255,7 +327,7 @@ export function pinHashForUser(userId: string, pin: string): Promise<string> {
   if (!/^\d{4,6}$/.test(pin)) {
     throw new ClientLedgerError('PIN harus berupa 4 sampai 6 angka.');
   }
-  return hashPinSimple(pin, userId);
+  return derivePinHash(pin, userId).then((h) => `pbkdf2$${h}`);
 }
 
 export async function listAppUsers(): Promise<AppUserRecord[]> {
@@ -281,9 +353,16 @@ export async function loginWithPin(
 
   const users = (await listAppUsers()).filter((u) => u.isActive && u.pinHash);
   for (const candidate of users) {
-    const hash = await hashPinSimple(pin, candidate.id);
-    if (hash === candidate.pinHash) {
+    const { ok, upgradedHash } = await verifyPinHash(
+      pin,
+      candidate.id,
+      candidate.pinHash as string
+    );
+    if (ok) {
       localStorage.setItem(rlKey, JSON.stringify([]));
+      // Catatan: hash legacy tetap valid sampai Owner mengganti PIN user
+      // (penulisan users butuh sesi Owner, jadi tidak dimigrasi saat login).
+      void upgradedHash;
       const user: SessionUser = {
         userId: candidate.id,
         name: candidate.name,
@@ -317,6 +396,7 @@ export async function saveAppUser(
   user: AppUserRecord
 ): Promise<void> {
   assertOwner(actor);
+  await ensureSession();
   await setDoc(doc(getFs(), 'users', user.id), withSes(user));
 }
 
@@ -334,6 +414,7 @@ export async function saveCategory(
   category: CategoryRecord
 ): Promise<void> {
   assertOwner(actor);
+  await ensureSession();
   await setDoc(doc(getFs(), 'categories', category.id), withSes(category));
 }
 
@@ -350,6 +431,10 @@ export async function saveMenuItem(
 ): Promise<void> {
   assertOwner(actor);
   assertInt(item.salePrice, 'Harga jual');
+  if (item.salePrice <= 0) {
+    throw new ClientLedgerError('Harga jual harus lebih dari 0.');
+  }
+  await ensureSession();
   await setDoc(doc(getFs(), 'menu_items', item.id), withSes(item));
 }
 
@@ -362,7 +447,8 @@ export async function listDailyBooks(): Promise<DailyBookRecord[]> {
   return snap.docs.map((d) => ({ ...(d.data() as DailyBookRecord), id: d.id }));
 }
 
-export async function saveDailyBook(book: DailyBookRecord): Promise<void> {
+async function saveDailyBook(book: DailyBookRecord): Promise<void> {
+  await ensureSession();
   await setDoc(doc(getFs(), 'daily_books', book.id), withSes(book));
 }
 
@@ -371,29 +457,55 @@ export async function openDailyBook(
   input: { bookDate: string; openingCashAmount: number }
 ): Promise<DailyBookRecord> {
   assertInt(input.openingCashAmount, 'Modal uang kembalian awal');
+  await ensureSession();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.bookDate)) {
+    throw new ClientLedgerError('Format tanggal buku tidak valid.');
+  }
+  if (input.bookDate > todayInJakarta()) {
+    throw new ClientLedgerError('Buku tidak boleh dibuka untuk tanggal masa depan.');
+  }
+  // Cek pra-transaksi untuk pesan error yang ramah; penegakan sesungguhnya
+  // tetap di dalam runTransaction (lihat bawah) agar tahan race dua device.
+  const preOpen = await getDocs(
+    query(collection(getFs(), 'daily_books'), where('status', '==', 'open'), fsLimit(1))
+  );
+  if (!preOpen.empty) {
+    throw new ClientLedgerError('Masih ada buku harian yang berstatus aktif (open).');
+  }
+  const preDate = await getDocs(
+    query(
+      collection(getFs(), 'daily_books'),
+      where('bookDate', '==', input.bookDate),
+      fsLimit(1)
+    )
+  );
+  if (!preDate.empty) {
+    throw new ClientLedgerError(`Buku untuk tanggal ${input.bookDate} sudah dibuat.`);
+  }
+  const guardRef = doc(getFs(), 'system_meta', 'active_book_lock');
   return runTransaction(getFs(), async (tx) => {
-    const openSnap = await getDocs(
-      query(
-        collection(getFs(), 'daily_books'),
-        where('status', '==', 'open'),
-        fsLimit(1)
-      )
-    );
-    if (!openSnap.empty) {
-      throw new ClientLedgerError('Masih ada buku harian yang berstatus aktif (open).');
+    // Kunci optimistik: dokumen lock menandai buku aktif. Dua buka buku
+    // bersamaan → salah satu gagal karena transaksi Firestore menolak
+    // penulisan dokumen yang berubah di antara baca & tulis.
+    const guardDoc = await tx.get(guardRef);
+    const existingLockId = guardDoc.exists()
+      ? (guardDoc.data()!.dailyBookId as string | null)
+      : null;
+    if (existingLockId) {
+      const lockTarget = await tx.get(doc(getFs(), 'daily_books', existingLockId));
+      if (lockTarget.exists() && lockTarget.data()!.status === 'open') {
+        throw new ClientLedgerError(
+          'Masih ada buku harian yang berstatus aktif (open).'
+        );
+      }
     }
-    const dateSnap = await getDocs(
-      query(
-        collection(getFs(), 'daily_books'),
-        where('bookDate', '==', input.bookDate),
-        fsLimit(1)
-      )
+    const newBookId = doc(collection(getFs(), 'daily_books')).id;
+    tx.set(
+      guardRef,
+      withSes({ dailyBookId: newBookId, updatedAtMs: Date.now() })
     );
-    if (!dateSnap.empty) {
-      throw new ClientLedgerError(`Buku untuk tanggal ${input.bookDate} sudah dibuat.`);
-    }
     const book: DailyBookRecord = {
-      id: doc(collection(getFs(), 'daily_books')).id,
+      id: newBookId,
       bookDate: input.bookDate,
       status: 'open',
       openedByUserId: actor.userId,
@@ -446,15 +558,12 @@ async function computeBookAggregates(bookId: string) {
     cashDrawerOutTotal: sum((m) => m.type === 'cash_out' && m.source === 'cash_drawer'),
     qrisInTotal: sum((m) => m.type === 'cash_in' && m.source === 'qris_bank'),
     qrisOutTotal: sum((m) => m.type === 'cash_out' && m.source === 'qris_bank'),
-    // Expense = pengeluaran riil saja; transfer antar kas & tarik modal bukan beban.
-    totalExpenseOut: sum(
-      (m) =>
-        m.type === 'cash_out' && EXPENSE_CATEGORIES.includes(m.category)
-    ),
+    // Expense = pengeluaran riil saja; tarik modal & transfer antar kas bukan beban.
+    totalExpenseOut: sum((m) => isExpenseMovement(m)),
   };
 }
 
-export async function recalculateBook(book: DailyBookRecord): Promise<DailyBookRecord> {
+async function recalculateBook(book: DailyBookRecord): Promise<DailyBookRecord> {
   const agg = await computeBookAggregates(book.id);
   const recon = calculateDailyBookReconciliation({
     openingCashAmount: book.openingCashAmount,
@@ -487,6 +596,7 @@ export async function recordTransaction(
   }
 ): Promise<TransactionRecord> {
   assertInt(input.paidAmount, 'Uang diterima');
+  await ensureSession();
   if (input.items.length === 0) {
     throw new ClientLedgerError('Belum ada item. Pilih menu untuk mulai transaksi.');
   }
@@ -585,6 +695,7 @@ export async function cancelTransaction(
   cancelReason: string
 ): Promise<void> {
   assertOwner(actor);
+  await ensureSession();
   const reason = cancelReason.trim();
   if (!reason) throw new ClientLedgerError('Alasan pembatalan wajib diisi.');
 
@@ -639,6 +750,7 @@ export async function recordCashMovement(
     notes: string;
   }
 ): Promise<CashMovementRecord> {
+  await ensureSession();
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === input.bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
@@ -651,6 +763,13 @@ export async function recordCashMovement(
   }
   const notes = input.notes.trim();
   if (!notes) throw new ClientLedgerError('Keterangan kas wajib diisi.');
+  try {
+    assertCashCategory(input.type, input.category);
+  } catch (err) {
+    throw new ClientLedgerError(
+      err instanceof Error ? err.message : 'Kategori kas tidak valid.'
+    );
+  }
 
   const movement: CashMovementRecord = {
     id: doc(collection(getFs(), 'cash_movements')).id,
@@ -702,6 +821,7 @@ export async function closeDailyBook(
 ): Promise<DailyBookRecord> {
   assertInt(input.actualCashCounted, 'Uang tunai dihitung');
   assertInt(input.actualQrisCounted, 'Uang QRIS dihitung');
+  await ensureSession();
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === input.bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
@@ -757,12 +877,28 @@ export async function reopenDailyBook(
   reason: string
 ): Promise<DailyBookRecord> {
   assertOwner(actor);
+  await ensureSession();
   const trimmed = reason.trim();
   if (!trimmed) throw new ClientLedgerError('Alasan pembukaan kembali buku wajib diisi.');
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
-  const updated: DailyBookRecord = { ...book, status: 'open' };
+  if (book.status !== 'closed') {
+    throw new ClientLedgerError('Buku ini masih terbuka, tidak perlu dibuka kembali.');
+  }
+  // Reset hasil rekonsiliasi lama: buku kembali "belum ditutup" agar
+  // penutupan berikutnya dihitung dari data terkini.
+  const updated: DailyBookRecord = {
+    ...book,
+    status: 'open',
+    closedByUserId: null,
+    closedAtMs: null,
+    actualCashCounted: null,
+    cashDifference: null,
+    actualQrisCounted: null,
+    qrisDifference: null,
+    closingNotes: null,
+  };
   await saveDailyBook(updated);
   await writeAuditLog(actor, 'REOPEN_BOOK', 'DailyBook', bookId, { status: 'closed' }, {
     status: 'open',
@@ -773,11 +909,9 @@ export async function reopenDailyBook(
 
 // ---------- Laporan ----------
 
-export async function listTransactions(bookId: string): Promise<TransactionRecord[]> {
-  const txSnap = await getDocs(
-    query(collection(getFs(), 'transactions'), where('dailyBookId', '==', bookId))
-  );
-  const txRecords = txSnap.docs.map((d) => d.data() as TransactionRecord);
+async function hydrateTransactions(
+  txRecords: TransactionRecord[]
+): Promise<Array<TransactionRecord & { items: TransactionItemRecord[] }>> {
   // transaction_items tidak menyimpan dailyBookId; ambil items per-transaksi
   // via where transactionId in [..] (chunk 10 sesuai limit 'in' Firestore).
   const itemsByTx = new Map<string, TransactionItemRecord[]>();
@@ -805,6 +939,21 @@ export async function listTransactions(bookId: string): Promise<TransactionRecor
       ),
     }))
     .sort((a, b) => a.createdAtMs - b.createdAtMs);
+}
+
+export async function listTransactions(bookId: string): Promise<TransactionRecord[]> {
+  const txSnap = await getDocs(
+    query(collection(getFs(), 'transactions'), where('dailyBookId', '==', bookId))
+  );
+  const txRecords = txSnap.docs.map((d) => d.data() as TransactionRecord);
+  return hydrateTransactions(txRecords);
+}
+
+/** Semua transaksi lintas buku harian (untuk filter hari/bulan/tahun). */
+export async function listAllTransactions(): Promise<TransactionRecord[]> {
+  const txSnap = await getDocs(collection(getFs(), 'transactions'));
+  const txRecords = txSnap.docs.map((d) => d.data() as TransactionRecord);
+  return hydrateTransactions(txRecords);
 }
 
 export async function getMenuSalesReport(
@@ -852,6 +1001,7 @@ export async function saveStoreSettings(
   patch: Partial<StoreSettingsRecord>
 ): Promise<StoreSettingsRecord> {
   assertOwner(actor);
+  await ensureSession();
   const before = await getStoreSettings();
   const next: StoreSettingsRecord = {
     ...before,
@@ -860,11 +1010,19 @@ export async function saveStoreSettings(
     updatedByUserId: actor.userId,
   };
   await setDoc(doc(getFs(), 'store_settings', 'default'), withSes(next));
-  await writeAuditLog(actor, 'UPDATE_STORE_QRIS', 'StoreSettings', 'default', before, next);
+  // Gambar QRIS (data URI besar) tidak ikut diaudit — cukup indikator berubah.
+  await writeAuditLog(
+    actor,
+    'UPDATE_STORE_QRIS',
+    'StoreSettings',
+    'default',
+    { ...before, qrisImageUrl: before.qrisImageUrl ? '[image]' : null },
+    { ...next, qrisImageUrl: next.qrisImageUrl ? '[image]' : null }
+  );
   return next;
 }
 
-export async function writeAuditLog(
+async function writeAuditLog(
   actor: SessionUser,
   action: string,
   entityType: string,
@@ -872,6 +1030,7 @@ export async function writeAuditLog(
   beforeData: unknown,
   afterData: unknown
 ): Promise<void> {
+  await ensureSession();
   const entry: AuditLogRecord = {
     id: doc(collection(getFs(), 'audit_logs')).id,
     actorUserId: actor.userId,

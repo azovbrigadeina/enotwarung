@@ -4,6 +4,8 @@ import {
   calculatePaymentChange,
   calculateDailyBookReconciliation,
   formatInvoiceNumber,
+  assertCashCategory,
+  isExpenseMovement,
 } from '@/domain/accounting-math';
 
 describe('accounting-math', () => {
@@ -71,5 +73,36 @@ describe('accounting-math', () => {
   it('formats invoice number deterministically per date and sequence', () => {
     expect(formatInvoiceNumber('2026-10-23', 1)).toBe('INV-20261023-0001');
     expect(formatInvoiceNumber('2026-10-23', 42)).toBe('INV-20261023-0042');
+  });
+
+  it('rejects cash_in with expense category and accepts modal_tambahan', () => {
+    expect(() =>
+      assertCashCategory('cash_in', 'belanja_bahan')
+    ).toThrow('Kas Masuk hanya boleh kategori "Tambah Modal"');
+    expect(() => assertCashCategory('cash_in', 'modal_tambahan')).not.toThrow();
+  });
+
+  it('classifies expense movements: cash_out expense yes, modal draw and cash_in no', () => {
+    expect(isExpenseMovement({ type: 'cash_out', category: 'belanja_bahan' })).toBe(true);
+    expect(isExpenseMovement({ type: 'cash_out', category: 'lainnya' })).toBe(true);
+    expect(isExpenseMovement({ type: 'cash_out', category: 'modal_tambahan' })).toBe(false);
+    expect(isExpenseMovement({ type: 'cash_in', category: 'modal_tambahan' })).toBe(false);
+  });
+
+  it('counts "lainnya" cash_out as expense in net income', () => {
+    const recon = calculateDailyBookReconciliation({
+      openingCashAmount: 0,
+      paidCashSalesTotal: 100000,
+      paidQrisSalesTotal: 0,
+      cashDrawerInTotal: 0,
+      cashDrawerOutTotal: 30000,
+      qrisInTotal: 0,
+      qrisOutTotal: 0,
+      totalExpenseOut: 30000, // kategori "lainnya"
+      actualCashCounted: 70000,
+      actualQrisCounted: 0,
+    });
+    expect(recon.totalExpenseAmount).toBe(30000);
+    expect(recon.netIncomeAmount).toBe(70000);
   });
 });

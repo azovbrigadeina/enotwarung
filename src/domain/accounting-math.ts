@@ -3,6 +3,49 @@ export interface CartCalcItem {
   quantity: number;
 }
 
+export type CashMovementType = 'cash_in' | 'cash_out';
+export type CashMovementSource = 'cash_drawer' | 'qris_bank';
+export type CashMovementCategory =
+  | 'belanja_bahan'
+  | 'operasional'
+  | 'modal_tambahan'
+  | 'lainnya';
+
+/** Kategori beban (pengeluaran riil yang mengurangi laba). */
+export const EXPENSE_CATEGORIES: CashMovementCategory[] = [
+  'belanja_bahan',
+  'operasional',
+  'lainnya',
+];
+
+/**
+ * Validasi kategori kas sesuai arah mutasi.
+ * - cash_in hanya untuk setoran modal (`modal_tambahan`). Kas tidak bisa
+ *   "masuk" sebagai belanja/operasional — itu pasti salah input.
+ * - cash_out boleh beban (`belanja_bahan`, `operasional`, `lainnya`) maupun
+ *   `modal_tambahan` yang berarti tarik modal / setor ke bank (bukan beban).
+ */
+export function assertCashCategory(
+  type: CashMovementType,
+  category: CashMovementCategory
+): void {
+  if (type === 'cash_in' && category !== 'modal_tambahan') {
+    throw new Error(
+      'Kas Masuk hanya boleh kategori "Tambah Modal" (setoran modal ke kas).'
+    );
+  }
+}
+
+/** True bila mutasi kas keluar dihitung sebagai beban (mengurangi laba). */
+export function isExpenseMovement(movement: {
+  type: CashMovementType;
+  category: CashMovementCategory;
+}): boolean {
+  return (
+    movement.type === 'cash_out' && EXPENSE_CATEGORIES.includes(movement.category)
+  );
+}
+
 export interface ReconciliationInput {
   openingCashAmount: number;
   paidCashSalesTotal: number;
@@ -86,7 +129,7 @@ export function calculateDailyBookReconciliation(
 
   const totalSalesAmount = input.paidCashSalesTotal + input.paidQrisSalesTotal;
   const totalExpenseAmount = input.totalExpenseOut;
-  const netIncomeAmount = totalSalesAmount - totalExpenseAmount;
+  const netIncomeAmount = totalSalesAmount - input.totalExpenseOut;
 
   return {
     expectedCashAmount,
