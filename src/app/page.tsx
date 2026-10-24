@@ -1595,7 +1595,13 @@ export default function WarungMakEnotPage() {
       printArea.style.display = 'none';
       document.body.appendChild(printArea);
     }
-    printArea.innerHTML = source.innerHTML;
+    // Clone elemen UTUH (termasuk class thermal-receipt), bukan hanya isinya.
+    // Sebelumnya class wrapper hilang sehingga lebar, padding, dan font-size
+    // struk cetak berbeda dari preview.
+    printArea.innerHTML = source.outerHTML;
+    // Hindari ID duplikat di DOM selama proses cetak
+    const cloned = printArea.firstElementChild as HTMLElement | null;
+    if (cloned) cloned.removeAttribute('id');
     document.body.classList.add('printing-receipt');
     // Pastikan terlihat saat print (inline style akan kalah dari @media print !important)
     printArea.style.display = 'block';
