@@ -70,7 +70,7 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
 
   // Header toko: bold (sama seperti preview .tr-store, bukan double-height)
   bytes.push(ESC, 0x21, 0x08); // bold
-  bytes.push(...center(r.storeName, W));
+  bytes.push(...center(r.storeName, W), LF);
   bytes.push(ESC, 0x21, 0x00); // normal
   if (r.storeAddress) {
     // Alamat satu baris (dipotong bila lebih panjang dari lebar kertas).
