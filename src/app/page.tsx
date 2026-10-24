@@ -1686,7 +1686,6 @@ export default function WarungMakEnotPage() {
         {
           storeName: storeSettings.storeName,
           storeAddress: storeSettings.storeAddress || STORE_ADDRESS,
-          storeSubtitle: storeSettings.qrisMerchantName || null,
           qrisNmid: storeSettings.qrisNmid,
           invoiceNumber: receiptTx.invoiceNumber,
           createdAtMs: new Date(receiptTx.createdAt).getTime(),
@@ -4886,7 +4885,9 @@ export default function WarungMakEnotPage() {
               <div id="receipt-print-root" className="thermal-receipt">
                 <div className="tr-center">
                   <div className="tr-store">{storeSettings.storeName}</div>
-                  <div className="tr-address">{STORE_ADDRESS}</div>
+                  <div className="tr-address tr-nowrap">
+                    {storeSettings.storeAddress || STORE_ADDRESS}
+                  </div>
                   {storeSettings.qrisNmid && (
                     <div className="tr-muted">NMID: {storeSettings.qrisNmid}</div>
                   )}

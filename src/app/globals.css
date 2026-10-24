@@ -189,6 +189,11 @@ nextjs-portal,
   font-size: 10px;
 }
 /* Alamat toko: dipaksa satu baris di kertas 58mm. */
+.tr-nowrap {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tr-address {
   color: #475569;
   font-size: 8.5px;
