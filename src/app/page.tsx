@@ -2606,100 +2606,195 @@ export default function WarungMakEnotPage() {
               VIEW PANDUAN PRAKTIK BAIK PEMBUKUAN (OWNER & KASIR)
           ================================================================== */}
           {activeTab === 'guide' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-6">
-                <h2 className="mb-1 text-lg font-extrabold text-[#0F172A]">
-                  📋 Panduan Tutup Buku yang Benar
+            <div className="space-y-6">
+              {/* Alur Shift: Owner Buka -> Kasir Jualan -> Kasir Ajukan -> Owner Konfirmasi */}
+              <section className="rounded-2xl border-2 border-[#2563EB] bg-blue-50/40 p-5 shadow-sm">
+                <h2 className="mb-1 text-lg font-extrabold text-[#2563EB]">
+                  🔄 Alur Shift (Wajib Dipahami Owner & Kasir)
                 </h2>
-                <p className="mb-4 text-xs text-[#475569]">
-                  Praktik baik pembukuan harian Warung Mak Enot. Ikuti urutan ini
-                  setiap hari agar angka selalu klop dan laporan akurat.
+                <p className="mb-4 text-xs font-semibold text-[#475569]">
+                  Satu kasir = satu shift = satu buku. Shift harus dibuka Owner
+                  dan ditutup dengan konfirmasi Owner. Tanpa itu, kasir tidak
+                  bisa bertransaksi.
                 </p>
 
-                <ol className="space-y-3 text-sm text-[#0F172A]">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   {[
-                    'Buka buku pagi hari: hitung uang kembalian awal di laci dan masukkan sebagai Modal Awal Laci. Angka ini dasar seluruh perhitungan hari itu — jangan menebak.',
-                    'Setiap belanja (bahan, gas, es, plastik) langsung catat di Kas Harian sebagai Kas Keluar, pilih kategori yang benar, tulis keterangan jelas. Jangan menumpuk nota tanpa dicatat.',
-                    'Setiap penjualan dicatat lewat Kasir POS — jangan ada penjualan yang hanya dicatat di kertas terpisah. Jika ada kesalahan input, jangan dihapus: minta Owner membatalkan nota dengan alasan (semua tercatat di AuditLog).',
-                    'Uang QRIS masuk ke rekening: jika ada transfer dari rekening QRIS ke tunai/dipakai belanja, catat sebagai Kas Keluar dengan sumber "Rekening QRIS / Bank" agar saldo QRIS tidak selisih.',
-                    'Sebelum menutup buku, pastikan semua transaksi dan kas harian sudah tercatat dan tidak ada yang tertinggal di HP/walet.',
-                    'Hitung uang fisik di laci lembar per lembar, isi "Uang Fisik Akhir". Cek aplikasi QRIS/bank, isi "Mutasi QRIS Masuk" sesuai mutasi hari buku tersebut (bukan total saldo rekening).',
-                    'Bandingkan dengan Expected Cash & Expected QRIS. Jika selisih, WAJIB isi Catatan Penjelasan Selisih — tulis penyebab sebenarnya (kembalian kurang, uang pribadi terpakai, dsb).',
-                    'Kunci & tutup buku. Setelah ditutup, data hari itu terkunci. Hanya Owner yang bisa membuka kembali dengan alasan, dan semua aksi tercatat.',
-                  ].map((step, i) => (
-                    <li key={i} className="flex gap-3">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-xs font-extrabold text-white">
-                        {i + 1}
-                      </span>
-                      <span className="leading-relaxed">{step}</span>
-                    </li>
+                    {
+                      no: '1',
+                      title: 'Owner Buka Shift',
+                      who: 'Owner (bisa dari mana saja)',
+                      desc: 'Tab Tutup Buku → isi tanggal, nama shift, pilih kasir yang bertugas, dan modal awal laci → Buka Shift Baru.',
+                      color: 'border-[#2563EB] bg-white',
+                    },
+                    {
+                      no: '2',
+                      title: 'Kasir Berjualan',
+                      who: 'Kasir yang ditugaskan',
+                      desc: 'Kasir mencatat penjualan, kas masuk/keluar. Status shift hijau = AKTIF. Kasir lain tidak bisa memakai shift ini.',
+                      color: 'border-emerald-300 bg-white',
+                    },
+                    {
+                      no: '3',
+                      title: 'Kasir Ajukan Tutup',
+                      who: 'Kasir',
+                      desc: 'Hitung uang fisik laci & mutasi QRIS, isi catatan bila ada selisih, lalu tekan "Ajukan Tutup Shift". Transaksi langsung TERKUNCI.',
+                      color: 'border-amber-300 bg-white',
+                    },
+                    {
+                      no: '4',
+                      title: 'Owner Konfirmasi',
+                      who: 'Owner (bisa dari mana saja)',
+                      desc: 'Owner cek selisih & catatan kasir, lalu Konfirmasi & Kunci (atau Tolak dengan alasan agar kasir memperbaiki). Baru setelah itu shift kasir berikutnya bisa dibuka.',
+                      color: 'border-[#16A34A] bg-white',
+                    },
+                  ].map((s) => (
+                    <div
+                      key={s.no}
+                      className={`rounded-xl border-2 p-3.5 ${s.color}`}
+                    >
+                      <div className="mb-1 flex items-center gap-2">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0F172A] text-[11px] font-extrabold text-white">
+                          {s.no}
+                        </span>
+                        <strong className="text-sm font-extrabold text-[#0F172A]">
+                          {s.title}
+                        </strong>
+                      </div>
+                      <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-[#2563EB]">
+                        {s.who}
+                      </p>
+                      <p className="text-[11px] leading-relaxed text-[#475569]">
+                        {s.desc}
+                      </p>
+                    </div>
                   ))}
-                </ol>
-              </section>
-
-              <section className="space-y-6 lg:col-span-6">
-                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
-                  <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
-                    🧮 Cara Sistem Menghitung (Rumus Baku)
-                  </h3>
-                  <ul className="space-y-3 text-xs leading-relaxed text-[#0F172A]">
-                    <li>
-                      <strong>Uang Seharusnya di Laci (Expected Cash)</strong> =
-                      Modal Awal + Penjualan Tunai + Kas Masuk − Kas Keluar (laci)
-                    </li>
-                    <li>
-                      <strong>Saldo QRIS Seharusnya</strong> = Penjualan QRIS +
-                      Mutasi QRIS Masuk − Mutasi QRIS Keluar
-                    </li>
-                    <li>
-                      <strong>Selisih</strong> = Uang Fisik Dihitung − Angka Seharusnya.
-                      Positif = lebih, negatif = kurang, nol = klop.
-                    </li>
-                    <li>
-                      <strong>Total Penjualan</strong> = penjualan lunas tunai + QRIS
-                      (nota dibatalkan tidak ikut dihitung).
-                    </li>
-                    <li>
-                      <strong>Total Beban</strong> = Kas Keluar kategori Belanja Bahan,
-                      Operasional, dan Lainnya. <em>Tambah Modal</em> (setoran/tarik
-                      modal, pindah uang antar kas) <strong>bukan beban</strong> dan
-                      tidak mengurangi laba.
-                    </li>
-                    <li>
-                      <strong>Laba Bersih</strong> = Total Penjualan − Total Beban.
-                    </li>
-                  </ul>
                 </div>
 
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 shadow-sm">
-                  <h3 className="mb-3 text-base font-extrabold text-[#16A34A]">
-                    ✅ Praktik Baik untuk Kasir
-                  </h3>
-                  <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
-                    <li>Catat semua penjualan lewat aplikasi, tidak ada penjualan luar catatan.</li>
-                    <li>Kembalian dihitung dari angka aplikasi, bukan perkiraan.</li>
-                    <li>Belanja harian dicatat saat itu juga, lengkap dengan keterangan.</li>
-                    <li>Uang pribadi jangan dicampur dengan uang warung.</li>
-                    <li>Sebelum tutup buku, siapkan uang laci rapi per pecahan agar hitungan cepat dan tepat.</li>
-                    <li>Lupa PIN atau salah input? Laporkan ke Owner — jangan coba akali sendiri.</li>
-                  </ul>
+                <div className="mt-4 grid grid-cols-1 gap-2 text-[11px] font-semibold sm:grid-cols-3">
+                  <div className="rounded-lg border border-emerald-300 bg-white p-2.5">
+                    <strong className="text-[#16A34A]">OPEN (Aktif)</strong> —
+                    kasir boleh transaksi &amp; catat kas.
+                  </div>
+                  <div className="rounded-lg border border-amber-300 bg-white p-2.5">
+                    <strong className="text-[#D97706]">
+                      MENUNGGU KONFIRMASI
+                    </strong>{' '}
+                    — kasir sudah ajukan tutup; semua input terkunci sampai
+                    Owner bertindak.
+                  </div>
+                  <div className="rounded-lg border border-slate-300 bg-white p-2.5">
+                    <strong className="text-[#475569]">CLOSED (Tutup)</strong> —
+                    shift final. Shift berikutnya dibuka Owner untuk kasir
+                    selanjutnya.
+                  </div>
                 </div>
 
-                <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-5 shadow-sm">
-                  <h3 className="mb-3 text-base font-extrabold text-[#2563EB]">
-                    👔 Praktik Baik untuk Owner
-                  </h3>
-                  <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
-                    <li>Tutup buku setiap hari, jangan digabung beberapa hari sekaligus — satu buku = satu hari.</li>
-                    <li>Verifikasi hitungan kasir secara acak: hitung ulang laci, cek mutasi rekening QRIS.</li>
-                    <li>Selisih yang berulang adalah sinyal: selidiki penyebabnya, jangan biarkan catatan selisih kosong.</li>
-                    <li>Batalkan nota hanya dengan alasan yang jelas; sistem menyimpan siapa yang membatalkan dan kapan.</li>
-                    <li>Buka kembali buku yang sudah ditutup hanya untuk koreksi nyata, dengan alasan tercatat.</li>
-                    <li>Gunakan rekap per menu (porsi terjual & pendapatan) untuk menilai menu mana yang menguntungkan.</li>
-                    <li>Laba bersih di buku adalah kas + QRIS hari itu dikurangi beban — cocokkan dengan uang yang benar-benar ada sebelum dipakai mengambil keuntungan.</li>
-                  </ul>
+                <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-[11px] font-semibold leading-relaxed text-[#DC2626]">
+                  ⚠️ Penting: Owner wajib online saat buka shift dan saat
+                  konfirmasi tutup. Kalau Owner belum konfirmasi, kasir tidak
+                  bisa melayani transaksi baru. Karena aplikasi online, Owner
+                  tidak harus berada di warung — cukup buka dari HP.
                 </div>
               </section>
+
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-6">
+                  <h2 className="mb-1 text-lg font-extrabold text-[#0F172A]">
+                    📋 Panduan Tutup Buku yang Benar
+                  </h2>
+                  <p className="mb-4 text-xs text-[#475569]">
+                    Praktik baik pembukuan per shift Warung Mak Enot. Ikuti
+                    urutan ini setiap shift agar angka selalu klop dan laporan
+                    akurat.
+                  </p>
+
+                  <ol className="space-y-3 text-sm text-[#0F172A]">
+                    {[
+                      'Owner membuka shift: hitung uang kembalian awal di laci dan masukkan sebagai Modal Awal Laci. Angka ini dasar seluruh perhitungan shift — jangan menebak. Pilih kasir yang benar-benar bertugas.',
+                      'Setiap belanja (bahan, gas, es, plastik) langsung catat di Kas Harian sebagai Kas Keluar, pilih kategori yang benar, tulis keterangan jelas. Jangan menumpuk nota tanpa dicatat.',
+                      'Setiap penjualan dicatat lewat Kasir POS — jangan ada penjualan yang hanya dicatat di kertas terpisah. Jika ada kesalahan input, jangan dihapus: minta Owner membatalkan nota dengan alasan (semua tercatat di AuditLog).',
+                      'Uang QRIS masuk ke rekening: jika ada transfer dari rekening QRIS ke tunai/dipakai belanja, catat sebagai Kas Keluar dengan sumber "Rekening QRIS / Bank" agar saldo QRIS tidak selisih.',
+                      'Sebelum mengajukan tutup shift, pastikan semua transaksi dan kas sudah tercatat dan tidak ada yang tertinggal di HP/walet.',
+                      'Hitung uang fisik di laci lembar per lembar, isi "Uang Fisik Akhir". Cek aplikasi QRIS/bank, isi "Mutasi QRIS Masuk" sesuai mutasi pada periode shift tersebut (bukan total saldo rekening).',
+                      'Bandingkan dengan Expected Cash & Expected QRIS. Jika selisih, WAJIB isi Catatan Penjelasan Selisih — tulis penyebab sebenarnya (kembalian kurang, uang pribadi terpakai, dsb).',
+                      'Kasir menekan "Ajukan Tutup Shift". Transaksi langsung terkunci. Owner memeriksa lalu menekan "Konfirmasi & Kunci". Kalau Owner menolak, shift kembali aktif dengan alasan yang tercatat.',
+                    ].map((step, i) => (
+                      <li key={i} className="flex gap-3">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-xs font-extrabold text-white">
+                          {i + 1}
+                        </span>
+                        <span className="leading-relaxed">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+
+                <section className="space-y-6 lg:col-span-6">
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+                    <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
+                      🧮 Cara Sistem Menghitung (Rumus Baku)
+                    </h3>
+                    <ul className="space-y-3 text-xs leading-relaxed text-[#0F172A]">
+                      <li>
+                        <strong>Uang Seharusnya di Laci (Expected Cash)</strong> =
+                        Modal Awal + Penjualan Tunai + Kas Masuk − Kas Keluar (laci)
+                      </li>
+                      <li>
+                        <strong>Saldo QRIS Seharusnya</strong> = Penjualan QRIS +
+                        Mutasi QRIS Masuk − Mutasi QRIS Keluar
+                      </li>
+                      <li>
+                        <strong>Selisih</strong> = Uang Fisik Dihitung − Angka Seharusnya.
+                        Positif = lebih, negatif = kurang, nol = klop.
+                      </li>
+                      <li>
+                        <strong>Total Penjualan</strong> = penjualan lunas tunai + QRIS
+                        (nota dibatalkan tidak ikut dihitung).
+                      </li>
+                      <li>
+                        <strong>Total Beban</strong> = Kas Keluar kategori Belanja Bahan
+                        dan Operasional. <em>Tarik modal</em> dan <em>transfer antar kas</em>{' '}
+                        <strong>bukan beban</strong> dan tidak mengurangi laba.
+                      </li>
+                      <li>
+                        <strong>Laba Bersih</strong> = Total Penjualan − Total Beban.
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 shadow-sm">
+                    <h3 className="mb-3 text-base font-extrabold text-[#16A34A]">
+                      ✅ Praktik Baik untuk Kasir
+                    </h3>
+                    <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                      <li>Catat semua penjualan lewat aplikasi, tidak ada penjualan luar catatan.</li>
+                      <li>Kembalian dihitung dari angka aplikasi, bukan perkiraan.</li>
+                      <li>Belanja harian dicatat saat itu juga, lengkap dengan keterangan.</li>
+                      <li>Uang pribadi jangan dicampur dengan uang warung.</li>
+                      <li>Sebelum ajukan tutup shift, siapkan uang laci rapi per pecahan agar hitungan cepat dan tepat.</li>
+                      <li>Hanya kasir pemegang shift yang boleh mengajukan tutup shift ini.</li>
+                      <li>Lupa PIN atau salah input? Laporkan ke Owner — jangan coba akali sendiri.</li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-5 shadow-sm">
+                    <h3 className="mb-3 text-base font-extrabold text-[#2563EB]">
+                      👔 Praktik Baik untuk Owner
+                    </h3>
+                    <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                      <li>Buka satu shift untuk satu kasir; jangan menggabung dua kasir dalam satu buku.</li>
+                      <li>Konfirmasi tutup shift segera setelah kasir mengajukan agar warung tidak berhenti melayani.</li>
+                      <li>Verifikasi hitungan kasir secara acak: hitung ulang laci, cek mutasi rekening QRIS.</li>
+                      <li>Selisih yang berulang adalah sinyal: selidiki penyebabnya, jangan biarkan catatan selisih kosong.</li>
+                      <li>Batalkan nota hanya dengan alasan yang jelas; sistem menyimpan siapa yang membatalkan dan kapan.</li>
+                      <li>Buka kembali buku yang sudah ditutup hanya untuk koreksi nyata, dengan alasan tercatat.</li>
+                      <li>Gunakan rekap per menu (porsi terjual &amp; pendapatan) untuk menilai menu mana yang menguntungkan.</li>
+                      <li>Laba bersih di buku adalah kas + QRIS shift itu dikurangi beban — cocokkan dengan uang yang benar-benar ada sebelum dipakai mengambil keuntungan.</li>
+                    </ul>
+                  </div>
+                </section>
+              </div>
             </div>
           )}
 
