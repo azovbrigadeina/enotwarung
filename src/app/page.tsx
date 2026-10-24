@@ -11,6 +11,11 @@ import {
   buildFoodIllustrationDataUri,
   WARUNG_ICON_PRESETS,
 } from '@/lib/icon-presets';
+import {
+  buildEscPos,
+  isBluetoothPrintingSupported,
+  printEscPosViaBluetooth,
+} from '@/lib/escpos';
 
 type PublicUserSummary = {
   id: string;
