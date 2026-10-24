@@ -159,6 +159,7 @@ declare global {
     bluetooth?: {
       requestDevice(opts: {
         filters?: Array<{ namePrefix?: string; name?: string }>;
+        acceptAllDevices?: boolean;
         optionalServices?: BtServiceUUID[];
       }): Promise<BtDevice>;
     };
@@ -193,10 +194,20 @@ export async function printEscPosViaBluetooth(
       'Browser ini tidak mendukung Web Bluetooth. Gunakan Chrome/Edge di Android atau desktop.'
     );
   }
-  const device = await navigator.bluetooth!.requestDevice({
-    filters: [{ namePrefix: printerNameHint }],
-    optionalServices: PRINTER_SERVICES,
-  });
+  let device;
+  try {
+    device = await navigator.bluetooth!.requestDevice({
+      filters: [{ namePrefix: printerNameHint }],
+      optionalServices: PRINTER_SERVICES,
+    });
+  } catch {
+    // Nama printer mungkin bukan "RPP…" (mis. "MTP-II", "Printer", dll).
+    // Fallback: minta user pilih manual dari semua perangkat BT.
+    device = await navigator.bluetooth!.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: PRINTER_SERVICES,
+    });
+  }
   if (!device.gatt) {
     throw new Error('Printer tidak menyediakan GATT. Coba matikan-nyalakan printer.');
   }

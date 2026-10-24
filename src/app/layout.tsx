@@ -14,6 +14,7 @@ export const metadata: Metadata = {
   title: 'Warung Mak Enot — Kasir & Pembukuan Harian',
   description:
     'Kasir & Pembukuan Harian Warung Mak Enot — POS Visual Android 6+ Inci, Pencatatan Kas, Tutup Buku Harian, & Rekap Penjualan per Menu.',
+  manifest: '/manifest.json',
   other: {
     'mobile-web-app-capable': 'yes',
     'apple-mobile-web-app-capable': 'yes',
