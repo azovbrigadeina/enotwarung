@@ -416,6 +416,12 @@ export default function WarungMakEnotPage() {
     };
   });
   const [txFilterLoading, setTxFilterLoading] = useState<boolean>(false);
+  // Filter rekap penjualan per menu (default: semua waktu)
+  const [salesReportFilter, setSalesReportFilter] = useState<{
+    day: string;
+    month: string;
+    year: string;
+  }>({ day: 'all', month: 'all', year: 'all' });
   const [cashMovements, setCashMovements] = useState<CashMovementRecord[]>([]);
   const [menuSalesReport, setMenuSalesReport] = useState<MenuSalesRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -832,6 +838,53 @@ export default function WarungMakEnotPage() {
     const current = new Date().getFullYear();
     return [current + 1, current, current - 1, current - 2];
   }, []);
+
+  // Rekap penjualan per menu mengikuti filter hari/bulan/tahun.
+  // Sumber: seluruh transaksi lunas (lintas buku), dipetakan dari item.
+  const filteredSalesReport = useMemo(() => {
+    const fd = salesReportFilter.day;
+    const fm = salesReportFilter.month;
+    const fy = salesReportFilter.year;
+    const inPeriod = (iso: string) => {
+      const d = new Date(iso);
+      if (fd !== 'all' && d.getDate() !== Number(fd)) return false;
+      if (fm !== 'all' && d.getMonth() + 1 !== Number(fm)) return false;
+      if (fy !== 'all' && d.getFullYear() !== Number(fy)) return false;
+      return true;
+    };
+    const map = new Map<
+      string,
+      {
+        menuItemId: string;
+        itemName: string;
+        categoryName: string;
+        quantitySold: number;
+        totalRevenue: number;
+      }
+    >();
+    for (const tx of allTransactions) {
+      if (tx.status !== 'paid') continue;
+      if (!inPeriod(tx.createdAt)) continue;
+      for (const it of tx.items) {
+        const existing = map.get(it.menuItemId);
+        if (existing) {
+          existing.quantitySold += it.quantity;
+          existing.totalRevenue += it.lineTotal;
+        } else {
+          map.set(it.menuItemId, {
+            menuItemId: it.menuItemId,
+            itemName: it.itemNameSnapshot,
+            categoryName: it.categoryNameSnapshot,
+            quantitySold: it.quantity,
+            totalRevenue: it.lineTotal,
+          });
+        }
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.totalRevenue - a.totalRevenue
+    );
+  }, [allTransactions, salesReportFilter]);
 
   const preserveDraftCartToSessionStorage = useCallback(() => {
     try {
@@ -3121,15 +3174,15 @@ export default function WarungMakEnotPage() {
           ================================================================== */}
           {activeTab === 'closing' && currentBook && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <section className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+              <section className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
                   <div>
                     <h2 className="text-lg font-extrabold text-[#0F172A]">
-                      Rekonsiliasi & Tutup Buku Harian ({currentBook.bookDate})
+                      Tutup Shift ({currentBook.bookDate} · {currentBook.shiftLabel})
                     </h2>
                     <p className="text-xs text-[#475569]">
-                      Bandingkan perhitungan sistem dengan uang fisik di laci &
-                      mutasi QRIS
+                      Kasir: {currentBook.cashierName || '—'} — 3 langkah: hitung
+                      tunai → cek QRIS → ajukan.
                     </p>
                   </div>
                   <span
@@ -3141,35 +3194,23 @@ export default function WarungMakEnotPage() {
                           : 'bg-slate-200 text-[#0F172A]'
                     }`}
                   >
-                    Status:{' '}
                     {currentBook.status === 'menunggu_konfirmasi'
-                      ? 'MENUNGGU KONFIRMASI OWNER'
-                      : currentBook.status.toUpperCase()}
+                      ? '⏳ MENUNGGU OWNER'
+                      : currentBook.status === 'open'
+                        ? '🟢 AKTIF'
+                        : '🔒 TERTUTUP'}
                   </span>
                 </div>
 
-                {/* Info shift */}
-                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#F8FAFC] p-3 text-xs font-bold text-[#0F172A]">
-                  <span className="rounded-lg bg-white px-2 py-1">
-                    📘 {currentBook.shiftLabel}
-                  </span>
-                  <span className="rounded-lg bg-white px-2 py-1">
-                    👤 Kasir: {currentBook.cashierName || '—'}
-                  </span>
-                  <span className="rounded-lg bg-white px-2 py-1">
-                    🔓 Dibuka oleh Owner: {currentBook.bookDate}
-                  </span>
-                  {currentBook.rejectionReason && (
-                    <span className="rounded-lg bg-red-50 px-2 py-1 text-[#DC2626]">
-                      Pengajuan sebelumnya ditolak: {currentBook.rejectionReason}
-                    </span>
-                  )}
-                </div>
+                {currentBook.rejectionReason && (
+                  <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-[#DC2626]">
+                    Pengajuan sebelumnya ditolak Owner: {currentBook.rejectionReason}
+                  </div>
+                )}
 
                 {currentBook.status === 'menunggu_konfirmasi' && (
                   <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold text-[#D97706]">
-                    ⏳ Kasir telah mengajukan tutup shift. Transaksi terkunci.
-                    Menunggu Owner mengonfirmasi dari perangkatnya.
+                    ⏳ Menunggu Owner mengonfirmasi. Transaksi terkunci.
                   </div>
                 )}
 
@@ -3186,169 +3227,205 @@ export default function WarungMakEnotPage() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
-                    <p className="text-xs font-semibold text-[#475569]">
-                      Modal Kembalian Awal
-                    </p>
-                    <p className="tabular-nums mt-1 text-base font-extrabold text-[#0F172A]">
-                      {formatRupiah(currentBook.openingCashAmount)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5">
-                    <p className="text-xs font-bold text-[#2563EB]">
-                      Expected Cash (Uang Seharusnya di Laci)
-                    </p>
-                    <p className="tabular-nums mt-1 text-lg font-extrabold text-[#0F172A]">
-                      {formatRupiah(currentBook.expectedCashAmount)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
-                    <p className="text-xs font-bold text-[#D97706]">
-                      Expected QRIS (Mutasi Seharusnya)
-                    </p>
-                    <p className="tabular-nums mt-1 text-lg font-extrabold text-[#0F172A]">
-                      {formatRupiah(currentBook.expectedQrisAmount)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-4 rounded-2xl border border-[#E2E8F0] p-4">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor="actual-cash-input"
-                        className="mb-1 block text-xs font-bold text-[#0F172A]"
-                      >
-                        Uang Fisik Akhir (Tunai di Laci) *
-                      </label>
-                      <input
-                        id="actual-cash-input"
-                        type="text"
-                        inputMode="numeric"
-                        enterKeyHint="done"
-                        required
-                        disabled={currentBook.status !== 'open'}
-                        value={formatThousands(actualCashInput)}
-                        onChange={(e) =>
-                          setActualCashInput(parseDigits(e.target.value))
-                        }
-                        className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
-                      />
-                      <div className="mt-2">
-                        {!hasActualCashInput ? (
-                          <span className="text-xs font-semibold text-[#475569]">
-                            Isi hasil hitung fisik uang laci.
-                          </span>
-                        ) : liveCashDiff === 0 ? (
-                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-[#16A34A]">
-                            ✓ Uang Sesuai (Pas) — Rp 0
-                          </span>
-                        ) : liveCashDiff < 0 ? (
-                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-[#DC2626]">
-                            ⚠️ Selisih Kurang: {formatRupiah(liveCashDiff)}
-                          </span>
-                        ) : (
-                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-[#D97706]">
-                            + Selisih Lebih: +{formatRupiah(liveCashDiff)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="actual-qris-input"
-                        className="mb-1 block text-xs font-bold text-[#0F172A]"
-                      >
-                        Mutasi QRIS Bersih Hari Ini (Masuk − Keluar) *
-                      </label>
-                      <input
-                        id="actual-qris-input"
-                        type="text"
-                        inputMode="numeric"
-                        enterKeyHint="done"
-                        required
-                        disabled={currentBook.status !== 'open'}
-                        value={formatThousands(actualQrisInput)}
-                        onChange={(e) =>
-                          setActualQrisInput(parseDigits(e.target.value))
-                        }
-                        className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-base font-extrabold text-[#0F172A]"
-                      />
-                      <div className="mt-2">
-                        {!hasActualQrisInput ? (
-                          <span className="text-xs font-semibold text-[#475569]">
-                            Isi mutasi QRIS hari ini dari aplikasi bank/QRIS.
-                          </span>
-                        ) : liveQrisDiff === 0 ? (
-                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-[#16A34A]">
-                            ✓ Uang Sesuai (Pas) — Rp 0
-                          </span>
-                        ) : liveQrisDiff < 0 ? (
-                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-[#DC2626]">
-                            ⚠️ Selisih Kurang: {formatRupiah(liveQrisDiff)}
-                          </span>
-                        ) : (
-                          <span className="tabular-nums inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-[#D97706]">
-                            + Selisih Lebih: +{formatRupiah(liveQrisDiff)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="closing-notes-input"
-                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                {/* LANGKAH 1-3 dalam kartu ringkas */}
+                {currentBook.status !== 'closed' ? (
+                  <div className="space-y-3">
+                    {/* Langkah 1: Tunai */}
+                    <div
+                      className={`rounded-2xl border-2 p-4 ${
+                        !hasActualCashInput
+                          ? 'border-[#E2E8F0] bg-white'
+                          : liveCashDiff === 0
+                            ? 'border-[#16A34A] bg-emerald-50/50'
+                            : 'border-[#D97706] bg-amber-50/50'
+                      }`}
                     >
-                      Catatan Penjelasan Selisih{' '}
-                      {hasLiveDiscrepancy ? '(WAJIB DIISI *)' : '(Opsional)'}
-                    </label>
-                    <textarea
-                      id="closing-notes-input"
-                      rows={2}
-                      required={hasLiveDiscrepancy}
-                      disabled={currentBook.status !== 'open'}
-                      value={closingNotesInput}
-                      onChange={(e) => setClosingNotesInput(e.target.value)}
-                      placeholder="Isi keterangan jika ada selisih uang..."
-                      aria-errormessage="closing-notes-err"
-                      className="w-full rounded-xl border border-[#E2E8F0] p-3 text-sm font-medium text-[#0F172A]"
-                    />
-                    <div id="closing-notes-err" className="field-error-msg">
-                      <span aria-hidden="true">⚠️</span> Wajib mengisi catatan
-                      penjelasan karena terdapat selisih uang.
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A]">
+                          <span
+                            className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-extrabold text-white ${
+                              hasActualCashInput ? 'bg-[#16A34A]' : 'bg-[#475569]'
+                            }`}
+                          >
+                            {hasActualCashInput ? '✓' : '1'}
+                          </span>
+                          Hitung Uang Fisik di Laci
+                        </p>
+                        {hasActualCashInput && (
+                          <span
+                            className={`tabular-nums rounded-lg px-2.5 py-1 text-xs font-extrabold ${
+                              liveCashDiff === 0
+                                ? 'bg-emerald-100 text-[#16A34A]'
+                                : liveCashDiff < 0
+                                  ? 'bg-red-100 text-[#DC2626]'
+                                  : 'bg-amber-100 text-[#D97706]'
+                            }`}
+                          >
+                            {liveCashDiff === 0
+                              ? '✓ Pas'
+                              : liveCashDiff < 0
+                                ? `Kurang ${formatRupiah(liveCashDiff)}`
+                                : `Lebih +${formatRupiah(liveCashDiff)}`}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="rounded-xl bg-[#F8FAFC] p-2.5">
+                          <p className="text-[11px] font-bold text-[#475569]">
+                            Seharusnya di laci
+                          </p>
+                          <p className="tabular-nums text-base font-extrabold text-[#0F172A]">
+                            {formatRupiah(currentBook.expectedCashAmount)}
+                          </p>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="actual-cash-input"
+                            className="mb-1 block text-[11px] font-bold text-[#0F172A]"
+                          >
+                            Uang fisik dihitung *
+                          </label>
+                          <input
+                            id="actual-cash-input"
+                            type="text"
+                            inputMode="numeric"
+                            enterKeyHint="done"
+                            required
+                            disabled={currentBook.status !== 'open'}
+                            value={formatThousands(actualCashInput)}
+                            onChange={(e) =>
+                              setActualCashInput(parseDigits(e.target.value))
+                            }
+                            placeholder="Hitung lembar per lembar"
+                            className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-base font-extrabold text-[#0F172A]"
+                          />
+                        </div>
+                      </div>
                     </div>
-                  </div>
 
-                  {currentBook.status === 'open' && (
+                    {/* Langkah 2: QRIS */}
+                    <div
+                      className={`rounded-2xl border-2 p-4 ${
+                        !hasActualQrisInput
+                          ? 'border-[#E2E8F0] bg-white'
+                          : liveQrisDiff === 0
+                            ? 'border-[#16A34A] bg-emerald-50/50'
+                            : 'border-[#D97706] bg-amber-50/50'
+                      }`}
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A]">
+                          <span
+                            className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-extrabold text-white ${
+                              hasActualQrisInput ? 'bg-[#16A34A]' : 'bg-[#475569]'
+                            }`}
+                          >
+                            {hasActualQrisInput ? '✓' : '2'}
+                          </span>
+                          Cek Mutasi QRIS (Masuk − Keluar)
+                        </p>
+                        {hasActualQrisInput && (
+                          <span
+                            className={`tabular-nums rounded-lg px-2.5 py-1 text-xs font-extrabold ${
+                              liveQrisDiff === 0
+                                ? 'bg-emerald-100 text-[#16A34A]'
+                                : liveQrisDiff < 0
+                                  ? 'bg-red-100 text-[#DC2626]'
+                                  : 'bg-amber-100 text-[#D97706]'
+                            }`}
+                          >
+                            {liveQrisDiff === 0
+                              ? '✓ Pas'
+                              : liveQrisDiff < 0
+                                ? `Kurang ${formatRupiah(liveQrisDiff)}`
+                                : `Lebih +${formatRupiah(liveQrisDiff)}`}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="rounded-xl bg-[#F8FAFC] p-2.5">
+                          <p className="text-[11px] font-bold text-[#475569]">
+                            Seharusnya masuk QRIS
+                          </p>
+                          <p className="tabular-nums text-base font-extrabold text-[#0F172A]">
+                            {formatRupiah(currentBook.expectedQrisAmount)}
+                          </p>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="actual-qris-input"
+                            className="mb-1 block text-[11px] font-bold text-[#0F172A]"
+                          >
+                            Mutasi QRIS bersih *
+                          </label>
+                          <input
+                            id="actual-qris-input"
+                            type="text"
+                            inputMode="numeric"
+                            enterKeyHint="done"
+                            required
+                            disabled={currentBook.status !== 'open'}
+                            value={formatThousands(actualQrisInput)}
+                            onChange={(e) =>
+                              setActualQrisInput(parseDigits(e.target.value))
+                            }
+                            placeholder="Dari aplikasi bank/QRIS"
+                            className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-base font-extrabold text-[#0F172A]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Langkah 3: Catatan + ajukan */}
+                    {hasLiveDiscrepancy && (
+                      <div className="rounded-2xl border-2 border-[#DC2626] bg-red-50/50 p-4">
+                        <label
+                          htmlFor="closing-notes-input"
+                          className="mb-1 block text-sm font-extrabold text-[#DC2626]"
+                        >
+                          3 · Jelaskan Selisih (WAJIB) *
+                        </label>
+                        <textarea
+                          id="closing-notes-input"
+                          rows={2}
+                          required={hasLiveDiscrepancy}
+                          disabled={currentBook.status !== 'open'}
+                          value={closingNotesInput}
+                          onChange={(e) => setClosingNotesInput(e.target.value)}
+                          placeholder="Contoh: kembalian kurang Rp2.000, uang pribadi terpakai…"
+                          aria-errormessage="closing-notes-err"
+                          className="w-full rounded-xl border border-[#E2E8F0] p-3 text-sm font-medium text-[#0F172A]"
+                        />
+                        <div id="closing-notes-err" className="field-error-msg">
+                          <span aria-hidden="true">⚠️</span> Wajib mengisi
+                          catatan penjelasan karena terdapat selisih uang.
+                        </div>
+                      </div>
+                    )}
+
                     <button
                       type="button"
+                      disabled={
+                        !hasActualCashInput ||
+                        !hasActualQrisInput ||
+                        (hasLiveDiscrepancy && !closingNotesInput.trim())
+                      }
                       onClick={() => closeBookDialogRef.current?.showModal()}
-                      className="touch-target w-full rounded-xl bg-[#16A34A] py-3.5 text-sm font-extrabold text-white shadow hover:bg-green-700"
+                      className="touch-target w-full rounded-xl bg-[#16A34A] py-4 text-base font-extrabold text-white shadow hover:bg-green-700 disabled:opacity-50"
                     >
                       📤 Ajukan Tutup Shift ke Owner
                     </button>
-                  )}
-
-                  {currentBook.status === 'menunggu_konfirmasi' &&
-                    user.role !== 'owner' && (
-                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-xs font-extrabold text-[#D97706]">
-                        ⏳ Menunggu Owner mengonfirmasi tutup shift. Hubungi
-                        Owner agar shift berikutnya bisa dibuka.
-                      </div>
-                    )}
-
-                  {currentBook.status === 'closed' &&
-                    user.role !== 'owner' && (
-                      <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 text-center text-xs font-extrabold text-[#475569]">
-                        🔒 Shift sudah ditutup. Menunggu Owner membuka shift
-                        baru untuk Anda.
-                      </div>
-                    )}
-                </div>
+                    <p className="text-center text-[11px] font-semibold text-[#475569]">
+                      Setelah diajukan, transaksi terkunci sampai Owner
+                      mengonfirmasi.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-300 bg-slate-50 p-4 text-center text-xs font-extrabold text-[#475569]">
+                    🔒 Shift ini sudah ditutup dan terkunci. Hasil rekonsiliasi
+                    tersimpan di atas.
+                  </div>
+                )}
               </section>
 
               <section className="space-y-5 lg:col-span-5">
@@ -3637,26 +3714,108 @@ export default function WarungMakEnotPage() {
 
               {/* Prominent Table: Rekap Penjualan per Menu & Kategori */}
               <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[#0F172A]">
-                      Rekap Penjualan per Menu & Kategori
-                    </h2>
-                    <p className="text-xs text-[#475569]">
-                      Rincian porsi Soto, Minuman, dan Lauk yang terjual beserta
-                      nilai Rupiah
-                    </p>
-                  </div>
-                  <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
-                    Total Terjual:{' '}
-                    {menuSalesReport.reduce((acc, r) => acc + r.quantitySold, 0)}{' '}
-                    Porsi
-                  </span>
+                <div className="mb-4">
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    Rekap Penjualan per Menu & Kategori
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Rincian porsi yang terjual beserta nilai Rupiah. Gunakan
+                    filter untuk melihat rekap hari, bulan, atau tahun tertentu.
+                  </p>
                 </div>
 
-                {menuSalesReport.length === 0 ? (
+                {/* Filter periode rekap */}
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter rekap hari"
+                    value={salesReportFilter.day}
+                    onChange={(e) =>
+                      setSalesReportFilter((prev) => ({
+                        ...prev,
+                        day: e.target.value,
+                      }))
+                    }
+                    className="tabular-nums rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs font-bold"
+                  >
+                    <option value="all">Semua Hari</option>
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={String(d)}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter rekap bulan"
+                    value={salesReportFilter.month}
+                    onChange={(e) =>
+                      setSalesReportFilter((prev) => ({
+                        ...prev,
+                        month: e.target.value,
+                      }))
+                    }
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs font-bold"
+                  >
+                    <option value="all">Semua Bulan</option>
+                    {monthOptions.map((name, idx) => (
+                      <option key={name} value={String(idx + 1)}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter rekap tahun"
+                    value={salesReportFilter.year}
+                    onChange={(e) =>
+                      setSalesReportFilter((prev) => ({
+                        ...prev,
+                        year: e.target.value,
+                      }))
+                    }
+                    className="tabular-nums rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs font-bold"
+                  >
+                    <option value="all">Semua Tahun</option>
+                    {yearOptions.map((y) => (
+                      <option key={y} value={String(y)}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Total terjual: besar & di-highlight */}
+                <div className="mb-4 flex flex-wrap items-center gap-3">
+                  <div className="tabular-nums flex items-baseline gap-2 rounded-2xl border-2 border-[#2563EB] bg-blue-50 px-5 py-3 shadow-sm">
+                    <span className="text-sm font-extrabold uppercase tracking-wide text-[#2563EB]">
+                      Total Terjual
+                    </span>
+                    <span className="text-4xl font-extrabold leading-none text-[#2563EB]">
+                      {filteredSalesReport.reduce(
+                        (acc, r) => acc + r.quantitySold,
+                        0
+                      )}
+                    </span>
+                    <span className="text-sm font-extrabold text-[#2563EB]">
+                      Porsi
+                    </span>
+                  </div>
+                  <div className="tabular-nums flex items-baseline gap-2 rounded-2xl border-2 border-[#16A34A] bg-emerald-50 px-5 py-3 shadow-sm">
+                    <span className="text-sm font-extrabold uppercase tracking-wide text-[#16A34A]">
+                      Pendapatan
+                    </span>
+                    <span className="text-3xl font-extrabold leading-none text-[#16A34A]">
+                      {formatRupiah(
+                        filteredSalesReport.reduce(
+                          (acc, r) => acc + r.totalRevenue,
+                          0
+                        )
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                {filteredSalesReport.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-sm text-[#475569]">
-                    Belum ada transaksi penjualan berstatus lunas hari ini.
+                    Tidak ada penjualan lunas pada periode filter yang dipilih.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -3674,7 +3833,7 @@ export default function WarungMakEnotPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E2E8F0]">
-                        {menuSalesReport.map((row) => (
+                        {filteredSalesReport.map((row) => (
                           <tr key={row.menuItemId}>
                             <td className="py-3 pr-3 font-extrabold text-[#0F172A]">
                               {row.itemName}
