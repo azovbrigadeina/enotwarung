@@ -1361,7 +1361,8 @@ export default function WarungMakEnotPage() {
 
   const handleRecordCashMovement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentBook) return;
+    if (!currentBook || isLoading) return;
+    setIsLoading(true);
     setCashFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
@@ -1385,6 +1386,8 @@ export default function WarungMakEnotPage() {
         type: 'error',
         text: ledger.humanizeError(err),
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -1408,7 +1411,8 @@ export default function WarungMakEnotPage() {
     (hasActualQrisInput && liveQrisDiff !== 0);
 
   const handleConfirmCloseBook = async () => {
-    if (!currentBook) return;
+    if (!currentBook || isLoading) return;
+    setIsLoading(true);
     setClosingFeedback(null);
     if (!actualCashInput.trim() || !actualQrisInput.trim()) {
       closeBookDialogRef.current?.close();
@@ -1436,13 +1440,16 @@ export default function WarungMakEnotPage() {
       closeBookDialogRef.current?.close();
       setClosingFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengajukan tutup buku.',
+        text: ledger.humanizeError(err),
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleConfirmApproveClose = async () => {
-    if (!currentBook) return;
+    if (!currentBook || isLoading) return;
+    setIsLoading(true);
     setClosingFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
@@ -1455,14 +1462,17 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setClosingFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengonfirmasi tutup buku.',
+        text: ledger.humanizeError(err),
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleRejectClose = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentBook) return;
+    if (!currentBook || isLoading) return;
+    setIsLoading(true);
     setClosingFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
@@ -1479,13 +1489,17 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setClosingFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menolak pengajuan.',
+        text: ledger.humanizeError(err),
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleOpenNewBook = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
+    setIsLoading(true);
     setClosingFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
@@ -1512,8 +1526,10 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setClosingFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal membuka buku baru.',
+        text: ledger.humanizeError(err),
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -1534,7 +1550,7 @@ export default function WarungMakEnotPage() {
       setClosingFeedback({
         type: 'error',
         text:
-          err instanceof Error ? err.message : 'Gagal membuka kembali buku.',
+          ledger.humanizeError(err),
       });
     }
   };
@@ -1615,7 +1631,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setMenuFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan menu.',
+        text: ledger.humanizeError(err),
       });
     }
   };
@@ -1644,7 +1660,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setMenuFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menambah kategori.',
+        text: ledger.humanizeError(err),
       });
     }
   };
@@ -1664,7 +1680,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setMenuFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengubah status menu.',
+        text: ledger.humanizeError(err),
       });
     }
   };
@@ -1689,7 +1705,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan QRIS toko.',
+        text: ledger.humanizeError(err),
       });
     }
   };
@@ -1765,7 +1781,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan pengguna.',
+        text: ledger.humanizeError(err),
       });
     }
   };
@@ -1809,7 +1825,7 @@ export default function WarungMakEnotPage() {
       setOwnerFeedback({
         type: 'error',
         text:
-          err instanceof Error ? err.message : 'Gagal membatalkan transaksi.',
+          ledger.humanizeError(err),
       });
     }
   };
@@ -4798,7 +4814,7 @@ export default function WarungMakEnotPage() {
                             } catch (err) {
                               setMenuFeedback({
                                 type: 'error',
-                                text: err instanceof Error ? err.message : 'Gagal memproses gambar.',
+                                text: ledger.humanizeError(err),
                               });
                             }
                           }}
@@ -5043,7 +5059,7 @@ export default function WarungMakEnotPage() {
                         } catch (err) {
                           setSettingsFeedback({
                             type: 'error',
-                            text: err instanceof Error ? err.message : 'Gagal memproses gambar QRIS.',
+                            text: ledger.humanizeError(err),
                           });
                         }
                       }}
