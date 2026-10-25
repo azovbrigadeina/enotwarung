@@ -131,16 +131,15 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   bytes.push(...center(r.storeName, W), LF);
   bytes.push(ESC, 0x21, 0x00); // normal
   if (r.storeAddress) {
-    // Alamat: font B (kecil & sempit, ~42 kolom di kertas 58mm). Bila lebih
-    // panjang dari satu baris, dibungkus per kata (TANPA memotong teks)
-    // sehingga alamat selalu utuh tercetak.
-    const addrW = paperWidth === 80 ? 64 : 42;
+    // Alamat dipisah & dipusatkan pada LEBAR FONT A (32 kolom untuk 58mm).
+    // Catatan penting: banyak printer (termasuk RPP02N) mengabaikan perintah
+    // font B, sehingga memakai 42 kolom membuat padding center melebihi lebar
+    // kertas dan teks terpotong ke baris berikutnya ("ng,").
+    const addrW = W;
     const lines = wrapAddress(r.storeAddress, addrW);
-    bytes.push(ESC, 0x21, 0x01); // font B
     for (const ln of lines) {
       bytes.push(...center(ln, addrW), LF);
     }
-    bytes.push(ESC, 0x21, 0x00); // kembali font A
   }
   if (r.storeSubtitle) bytes.push(...center(r.storeSubtitle, W), LF);
   if (r.qrisNmid) bytes.push(...center(`NMID: ${r.qrisNmid}`, W), LF);

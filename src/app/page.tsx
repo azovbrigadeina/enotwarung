@@ -5505,7 +5505,7 @@ export default function WarungMakEnotPage() {
                 <div className="tr-center">
                   <div className="tr-store">{storeSettings.storeName}</div>
                   <div className="tr-address">
-                    {wrapAddress(storeSettings.storeAddress || STORE_ADDRESS, 42).map(
+                    {wrapAddress(storeSettings.storeAddress || STORE_ADDRESS, 32).map(
                       (line) => (
                         <div key={line}>{line}</div>
                       )
