@@ -495,6 +495,7 @@ export default function WarungMakEnotPage() {
   const [rejectCloseReasonInput, setRejectCloseReasonInput] = useState<string>('');
   // Shift yang diajukan kasir & menunggu konfirmasi owner (untuk badge/notif)
   const [pendingCloseShifts, setPendingCloseShifts] = useState<DailyBook[]>([]);
+  const [newVersionAvailable, setNewVersionAvailable] = useState(false);
   const [closingFeedback, setClosingFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -855,6 +856,31 @@ export default function WarungMakEnotPage() {
     };
   }, [user, activeTab]);
 
+  // Pembaruan otomatis: bandingkan buildId halaman dengan server tiap 2 menit.
+  // Bila beda (ada deploy baru), tandai; kasir/owner disarankan menekan Keluar
+  // (yang memuat ulang dari jaringan) atau manual refresh.
+  useEffect(() => {
+    if (!user) return;
+    const check = async () => {
+      try {
+        const res = await fetch(window.location.pathname, { cache: 'no-store' });
+        const html = await res.text();
+        const m = html.match(/\/static\/(?:chunks|css)\/[a-z0-9._-]+/);
+        const remote = m?.[0] ?? '';
+        const localEl = document.querySelector('script[src*="/static/"], link[rel="stylesheet"]');
+        const local = localEl?.getAttribute('src') ?? localEl?.getAttribute('href') ?? '';
+        if (remote && local && remote !== local) {
+          setNewVersionAvailable(true);
+        }
+      } catch {
+        // offline: abaikan
+      }
+    };
+    void check();
+    const t = setInterval(check, 2 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [user]);
+
   // Judul tab browser/PWA berkedip saat ada shift menunggu konfirmasi owner:
   // owner yang sedang di app lain tetap teringat.
   useEffect(() => {
@@ -1098,6 +1124,32 @@ export default function WarungMakEnotPage() {
     setAuthError(null);
     await ledger.logoutClientSession();
   }, []);
+
+  /**
+   * Keluar penuh: hapus sesi, bersihkan cache/penyimpanan app, lalu muat ulang
+   * halaman dari jaringan sehingga versi terbaru (setelah deploy) langsung
+   * terpakai. Ini yang dipakai tombol "Keluar" — berbeda dari auto-lock idle
+   * yang hanya mengunci layar tanpa reload.
+   */
+  const handleFullLogout = useCallback(async () => {
+    await handleIdleLock('Anda telah keluar. Silakan masuk kembali.');
+    try {
+      // Bersihkan data lokal app (draft keranjang, sesi, hitungan favorit).
+      window.sessionStorage.clear();
+      const keep: Record<string, string> = {};
+      // Pertahankan preferensi non-sensitif bila ada (saat ini tidak ada).
+      Object.assign(keep, {});
+      window.localStorage.clear();
+      Object.entries(keep).forEach(([k, v]) => window.localStorage.setItem(k, v));
+    } catch {
+      // abaikan
+    }
+    // Hard reload dengan query unik: index.html ber-header no-cache sehingga
+    // browser mengambil dokumen + chunk JS terbaru dari server.
+    const url = new URL(window.location.href);
+    url.searchParams.set('v', String(Date.now()));
+    window.location.replace(url.toString());
+  }, [handleIdleLock]);
 
   const runAction = async <T,>(fn: () => Promise<T>): Promise<T> => {
     setIsLoading(true);
@@ -2081,10 +2133,27 @@ export default function WarungMakEnotPage() {
           user={user}
           storeName={storeSettings.storeName}
           currentBook={currentBook}
-          onLogoutClick={() =>
-            handleIdleLock('Anda telah keluar dari sesi aplikasi.')
-          }
+          onLogoutClick={() => void handleFullLogout()}
         />
+
+        {/* Banner versi baru tersedia */}
+        {newVersionAvailable && (
+          <div className="mx-auto max-w-7xl px-2.5 pt-2 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-[#2563EB] bg-blue-50 p-3 shadow-sm">
+              <p className="text-xs font-extrabold text-[#2563EB]">
+                🔄 Aplikasi baru tersedia. Tekan Keluar lalu masuk lagi untuk
+                memuat versi terbaru.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleFullLogout()}
+                className="touch-target rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-extrabold text-white"
+              >
+                Perbarui Sekarang
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Notifikasi: shift menunggu konfirmasi Owner */}
         {user.role === 'owner' && pendingCloseShifts.length > 0 && (
