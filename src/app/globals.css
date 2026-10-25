@@ -270,75 +270,6 @@ nextjs-portal,
   }
 }
 
-/* Panel ringkasan di landscape pendek: tidak sticky agar semua tombol bayar
-   tetap dapat dijangkau tanpa scroll berlebih. */
-@media (orientation: landscape) and (max-height: 500px) {
-  .pos-checkout-panel {
-    position: static !important;
-    max-height: none !important;
-  }
-}
-
-
-/* ===== Landscape pendek: dua area scroll independen =====
-   Kiri: katalog menu. Kanan: panel ringkasan (item -> metode bayar ->
-   pecahan -> total -> tombol bayar) yang bisa di-scroll sendiri.
-   Halaman dikunci agar tidak scroll global. */
-@media (orientation: landscape) and (max-height: 560px) {
-  body.pos-locked {
-    overflow: hidden !important;
-  }
-  body.pos-locked main {
-    height: calc(100dvh - 97px);
-    padding-top: 0.375rem !important;
-    padding-bottom: 0.375rem !important;
-    overflow: hidden;
-  }
-  /* Paksa 2 kolom walau lebar < 768px (HP landscape 740x360) */
-  body.pos-locked .pos-split {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
-    gap: 0.75rem !important;
-    height: 100%;
-    padding-bottom: 0 !important;
-    overflow: hidden;
-  }
-  /* Katalog: scroll sendiri */
-  body.pos-locked .pos-split > section {
-    height: 100%;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-  /* Panel ringkasan: scroll sendiri (semua kontrol pembayaran terjangkau) */
-  body.pos-locked .pos-split > aside {
-    height: 100%;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-  body.pos-locked .pos-checkout-panel {
-    position: static !important;
-    height: auto !important;
-    max-height: none !important;
-    display: block;
-  }
-  /* Daftar item tidak perlu scroll internal; ikut scroll panel */
-  body.pos-locked .pos-cart-list {
-    max-height: none !important;
-    overflow: visible !important;
-  }
-  /* Chip kategori tidak sticky di dalam area scroll katalog */
-  body.pos-locked .pos-split > section > .no-scrollbar {
-    position: static !important;
-  }
-  /* Bottom bar mobile tidak dipakai di landscape */
-  body.pos-locked .pos-mobile-bar {
-    display: none !important;
-  }
-}
 
 /* Print: hanya struk yang tercetak.
    Isi struk diklon ke #print-area sebelum window.print()
@@ -464,37 +395,10 @@ nextjs-portal,
   }
 }
 
-
-/* Landscape (PWA auto-rotate): layar lebar-pendek, perbanyak kolom kartu */
-@media (orientation: landscape) and (max-height: 500px) {
-  .pos-menu-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.5rem;
-  }
-  .menu-card-media {
-    aspect-ratio: 21 / 9;
-  }
-}
-@media (orientation: landscape) and (max-height: 500px) and (min-width: 900px) {
-  .pos-menu-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-}
-
-/* Panel ringkasan di landscape pendek: tidak sticky agar semua tombol bayar
-   tetap dapat dijangkau tanpa scroll berlebih. */
-@media (orientation: landscape) and (max-height: 500px) {
-  .pos-checkout-panel {
-    position: static !important;
-    max-height: none !important;
-  }
-}
-
-
-/* ===== Landscape pendek: area scroll terpisah (katalog vs ringkasan) =====
-   Katalog: scroll sendiri. Ringkasan: panel penuh tinggi layar; daftar item
-   scroll sendiri sementara metode bayar, pecahan uang, dan tombol Bayar
-   SELALU terlihat (tidak ikut ter-scroll). */
+/* ===== Landscape pendek: dua area scroll independen =====
+   Kiri: katalog menu. Kanan: panel ringkasan (item -> metode bayar ->
+   pecahan -> total -> tombol bayar) yang bisa di-scroll sendiri.
+   Halaman dikunci agar tidak scroll global. */
 @media (orientation: landscape) and (max-height: 560px) {
   body.pos-locked {
     overflow: hidden !important;
@@ -505,8 +409,7 @@ nextjs-portal,
     padding-bottom: 0.375rem !important;
     overflow: hidden;
   }
-  /* Paksa 2 kolom walau lebar < 768px (HP landscape 740x360 tidak kena
-     breakpoint md, sehingga sebelumnya panel ringkasan jatuh ke bawah). */
+  /* Paksa 2 kolom walau lebar < 768px (HP landscape 740x360) */
   body.pos-locked .pos-split {
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
@@ -515,42 +418,39 @@ nextjs-portal,
     padding-bottom: 0 !important;
     overflow: hidden;
   }
-  /* Bottom bar mobile tidak dipakai di landscape (tombol bayar sudah di panel) */
-  body.pos-locked .pos-mobile-bar {
-    display: none !important;
+  /* Katalog: scroll sendiri */
+  body.pos-locked .pos-split > section {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
-  body.pos-locked .pos-split > section,
+  /* Panel ringkasan: scroll sendiri (semua kontrol pembayaran terjangkau) */
   body.pos-locked .pos-split > aside {
     height: 100%;
     min-height: 0;
-    overflow: hidden;
-  }
-  /* Katalog: satu area scroll */
-  body.pos-locked .pos-split > section {
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
-  /* Panel ringkasan: flex kolom setinggi area; tidak sticky */
   body.pos-locked .pos-checkout-panel {
     position: static !important;
-    height: 100% !important;
-    max-height: 100% !important;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  /* Daftar item: satu-satunya bagian yang scroll */
-  body.pos-locked .pos-cart-list {
-    flex: 1 1 auto;
-    min-height: 0;
+    height: auto !important;
     max-height: none !important;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
+    display: block;
+  }
+  /* Daftar item tidak perlu scroll internal; ikut scroll panel */
+  body.pos-locked .pos-cart-list {
+    max-height: none !important;
+    overflow: visible !important;
   }
   /* Chip kategori tidak sticky di dalam area scroll katalog */
   body.pos-locked .pos-split > section > .no-scrollbar {
     position: static !important;
+  }
+  /* Bottom bar mobile tidak dipakai di landscape */
+  body.pos-locked .pos-mobile-bar {
+    display: none !important;
   }
 }
