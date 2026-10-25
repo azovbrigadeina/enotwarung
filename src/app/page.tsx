@@ -479,6 +479,7 @@ export default function WarungMakEnotPage() {
   const [actualQrisInput, setActualQrisInput] = useState<string>('');
   const [closingNotesInput, setClosingNotesInput] = useState<string>('');
   const [reopenReasonInput, setReopenReasonInput] = useState<string>('');
+  const [rejectCloseReasonInput, setRejectCloseReasonInput] = useState<string>('');
   const [closingFeedback, setClosingFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -1398,9 +1399,9 @@ export default function WarungMakEnotPage() {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
       await ledger.rejectCloseDailyBook(user, {
         bookId: currentBook.id,
-        reason: reopenReasonInput,
+        reason: rejectCloseReasonInput,
       });
-      setReopenReasonInput('');
+      setRejectCloseReasonInput('');
       setClosingFeedback({
         type: 'success',
         text: 'Pengajuan ditolak. Shift kembali aktif untuk kasir.',
@@ -3264,6 +3265,8 @@ export default function WarungMakEnotPage() {
                       <li>Buka kembali buku yang sudah ditutup hanya untuk koreksi nyata, dengan alasan tercatat.</li>
                       <li>Gunakan rekap per menu (porsi terjual &amp; pendapatan) untuk menilai menu mana yang menguntungkan.</li>
                       <li>Laba bersih di buku adalah kas + QRIS shift itu dikurangi beban — cocokkan dengan uang yang benar-benar ada sebelum dipakai mengambil keuntungan.</li>
+                      <li>Keamanan PIN: jangan bagikan PIN owner ke kasir. PIN yang bocor = kontrol shift tidak berarti. Ganti PIN melalui menu QRIS &amp; User bila dicurigai bocor.</li>
+                      <li>Sesi login berlaku 15 menit tanpa aktivitas; setiap login tercatat di AuditLog (aksi LOGIN) sehingga dapat diperiksa siapa masuk dan kapan.</li>
                     </ul>
                   </div>
                 </section>
@@ -3988,8 +3991,10 @@ export default function WarungMakEnotPage() {
                           id="reject-close-reason"
                           type="text"
                           required
-                          value={reopenReasonInput}
-                          onChange={(e) => setReopenReasonInput(e.target.value)}
+                          value={rejectCloseReasonInput}
+                          onChange={(e) =>
+                            setRejectCloseReasonInput(e.target.value)
+                          }
                           placeholder="Alasan penolakan (kembalikan shift ke kasir)…"
                           className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
                         />

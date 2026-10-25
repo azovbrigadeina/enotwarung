@@ -333,7 +333,7 @@ function assertShiftToday(book: { bookDate: string; status: DailyBookStatus }): 
 
 // ---------- Users & login ----------
 
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS = 600_000;
 
 async function derivePinHash(pin: string, salt: string): Promise<string> {
   const keyMaterial = await crypto.subtle.importKey(
@@ -443,6 +443,18 @@ export async function loginWithPin(
         lastRefreshMs: Date.now(),
       };
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(activeSession));
+      // Jejak login (append-only): siapa, kapan, perangkat waktu.
+      await setDoc(doc(getFs(), 'audit_logs', `${activeSession.sessionId}_login`), {
+        id: `${activeSession.sessionId}_login`,
+        actorUserId: candidate.id,
+        actorName: candidate.name,
+        action: 'LOGIN',
+        entityType: 'Session',
+        entityId: activeSession.sessionId,
+        beforeData: null,
+        afterData: JSON.stringify({ role: candidate.role }),
+        createdAtMs: Date.now(),
+      }).catch(() => {});
       return { user, record: candidate };
     }
   }
@@ -636,23 +648,33 @@ async function computeBookAggregates(bookId: string) {
 }
 
 async function recalculateBook(book: DailyBookRecord): Promise<DailyBookRecord> {
-  const agg = await computeBookAggregates(book.id);
-  const recon = calculateDailyBookReconciliation({
-    openingCashAmount: book.openingCashAmount,
-    ...agg,
-    actualCashCounted: book.actualCashCounted ?? 0,
-    actualQrisCounted: book.actualQrisCounted ?? 0,
+  // Atomik: agregat & rekap ditulis dalam satu transaksi Firestore sehingga
+  // pembatalan owner bersamaan dengan checkout kasir tidak saling menimpa.
+  return runTransaction(getFs(), async (tx) => {
+    const bookRef = doc(getFs(), 'daily_books', book.id);
+    const bookDoc = await tx.get(bookRef);
+    if (!bookDoc.exists()) {
+      throw new ClientLedgerError('Buku harian tidak ditemukan.');
+    }
+    const fresh = { ...(bookDoc.data() as DailyBookRecord), id: book.id };
+    const agg = await computeBookAggregates(book.id);
+    const recon = calculateDailyBookReconciliation({
+      openingCashAmount: fresh.openingCashAmount,
+      ...agg,
+      actualCashCounted: fresh.actualCashCounted ?? 0,
+      actualQrisCounted: fresh.actualQrisCounted ?? 0,
+    });
+    const updated: DailyBookRecord = {
+      ...fresh,
+      expectedCashAmount: recon.expectedCashAmount,
+      expectedQrisAmount: recon.expectedQrisAmount,
+      totalSalesAmount: recon.totalSalesAmount,
+      totalExpenseAmount: recon.totalExpenseAmount,
+      netIncomeAmount: recon.netIncomeAmount,
+    };
+    tx.set(bookRef, withSes(updated));
+    return updated;
   });
-  const updated: DailyBookRecord = {
-    ...book,
-    expectedCashAmount: recon.expectedCashAmount,
-    expectedQrisAmount: recon.expectedQrisAmount,
-    totalSalesAmount: recon.totalSalesAmount,
-    totalExpenseAmount: recon.totalExpenseAmount,
-    netIncomeAmount: recon.netIncomeAmount,
-  };
-  await saveDailyBook(updated);
-  return updated;
 }
 
 // ---------- Transaksi ----------
@@ -894,7 +916,13 @@ export async function listCashMovements(bookId: string): Promise<CashMovementRec
 
 /** Semua mutasi kas lintas buku (untuk statistik all-time Owner). */
 export async function listAllCashMovements(): Promise<CashMovementRecord[]> {
-  const snap = await getDocs(collection(getFs(), 'cash_movements'));
+  const snap = await getDocs(
+    query(
+      collection(getFs(), 'cash_movements'),
+      orderBy('createdAtMs', 'desc'),
+      fsLimit(2000)
+    )
+  );
   return snap.docs.map((d) => d.data() as CashMovementRecord);
 }
 
@@ -1169,7 +1197,15 @@ export async function listTransactions(bookId: string): Promise<TransactionRecor
 
 /** Semua transaksi lintas buku harian (untuk filter hari/bulan/tahun). */
 export async function listAllTransactions(): Promise<TransactionRecord[]> {
-  const txSnap = await getDocs(collection(getFs(), 'transactions'));
+  // Batasi 3000 transaksi terbaru: cukup untuk rekap & laporan operasional,
+  // menjaga biaya baca Firestore tetap wajar (Spark: 50k read/hari).
+  const txSnap = await getDocs(
+    query(
+      collection(getFs(), 'transactions'),
+      orderBy('createdAtMs', 'desc'),
+      fsLimit(3000)
+    )
+  );
   const txRecords = txSnap.docs.map((d) => d.data() as TransactionRecord);
   return hydrateTransactions(txRecords);
 }

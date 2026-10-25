@@ -73,11 +73,17 @@ service cloud.firestore {
       allow create: if request.resource.data.expiresAtMs is int
         && request.resource.data.expiresAtMs > request.time.toMillis()
         && request.resource.data.expiresAtMs - request.time.toMillis() <= 20 * 60 * 1000
-        && request.resource.data.role in ['owner', 'cashier'];
+        && request.resource.data.role in ['owner', 'cashier']
+        // Role sesi harus konsisten dengan dokumen user yang dirujuk.
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
+        && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role
+             == request.resource.data.role
+        && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.isActive == true;
       allow update: if request.resource.data.role == resource.data.role
         && request.resource.data.expiresAtMs is int
         && request.resource.data.expiresAtMs > request.time.toMillis()
-        && request.resource.data.expiresAtMs - request.time.toMillis() <= 20 * 60 * 1000;
+        && request.resource.data.expiresAtMs - request.time.toMillis() <= 20 * 60 * 1000
+        && request.resource.data.userId == resource.data.userId;
       allow delete: if true; // app menghapus sesinya sendiri saat logout
     }
 
@@ -161,7 +167,11 @@ service cloud.firestore {
     // ---- Audit log: append-only ----
     match /audit_logs/{logId} {
       allow read: if true;
-      allow create: if sessionActive();
+      // Actor pada log wajib sama dengan user pemilik sesi (cegah pemalsuan
+      // jejak audit atas nama orang lain).
+      allow create: if sessionActive()
+        && request.resource.data.actorUserId
+             == get(/databases/$(database)/documents/sessions/$(sesId())).data.userId;
       allow update, delete: if false;
     }
 
