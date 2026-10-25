@@ -6,6 +6,7 @@ import {
   useIdleTimeout,
 } from '@/components/IdleTimeoutProvider';
 import * as ledger from '@/lib/client-ledger';
+import { APP_VERSION } from '@/app/version';
 import { isExpenseMovement } from '@/domain/accounting-math';
 import type { SessionUser } from '@/lib/client-ledger';
 import {
@@ -863,13 +864,19 @@ export default function WarungMakEnotPage() {
     if (!user) return;
     const check = async () => {
       try {
-        const res = await fetch(window.location.pathname, { cache: 'no-store' });
+        // Bandingkan hash chunk app (page-*.js) yang berjalan vs yang ada di
+        // index.html terbaru dari server. Bila beda → ada deploy baru.
+        const localSrc = Array.from(
+          document.querySelectorAll<HTMLScriptElement>('script[src*="/chunks/app/"]')
+        )
+          .map((el) => el.getAttribute('src') ?? '')
+          .find((src) => src.includes('/page-'));
+        if (!localSrc) return;
+        const res = await fetch('/', { cache: 'no-store' });
         const html = await res.text();
-        const m = html.match(/\/static\/(?:chunks|css)\/[a-z0-9._-]+/);
-        const remote = m?.[0] ?? '';
-        const localEl = document.querySelector('script[src*="/static/"], link[rel="stylesheet"]');
-        const local = localEl?.getAttribute('src') ?? localEl?.getAttribute('href') ?? '';
-        if (remote && local && remote !== local) {
+        const remoteMatch = html.match(/\/chunks\/app\/page-[a-z0-9]+\.js/);
+        const remoteSrc = remoteMatch?.[0] ?? '';
+        if (remoteSrc && !localSrc.includes(remoteSrc)) {
           setNewVersionAvailable(true);
         }
       } catch {
@@ -2034,6 +2041,9 @@ export default function WarungMakEnotPage() {
             </h1>
             <p className="text-sm text-[#475569]">
               {STORE_ADDRESS}
+            </p>
+            <p className="mt-1 text-[10px] font-bold tabular-nums text-slate-400">
+              Versi {APP_VERSION}
             </p>
           </div>
 
