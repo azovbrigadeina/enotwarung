@@ -1188,14 +1188,8 @@ export default function WarungMakEnotPage() {
           },
         ];
       }
-      const nextTotal = next.reduce(
-        (acc, c) => acc + c.unitPrice * c.quantity,
-        0
-      );
-      const parsedPaid = Number(parseDigits(paidAmountInput)) || 0;
-      if (!paidAmountInput || parsedPaid < nextTotal) {
-        setPaidAmountInput(String(nextTotal));
-      }
+      // Tidak mengisi otomatis nominal bayar: kasir wajib memilih pecahan /
+      // mengisi uang diterima secara sadar (mencegah salah tekan bayar).
       return next;
     });
   };
@@ -1223,12 +1217,21 @@ export default function WarungMakEnotPage() {
       });
       return;
     }
-    if (paymentMethod === 'cash' && effectivePaidAmount < cartTotal) {
-      setPosNotice({
-        type: 'error',
-        text: 'Uang diterima kurang dari Total Bayar.',
-      });
-      return;
+    if (paymentMethod === 'cash') {
+      if (!paidAmountInput.trim()) {
+        setPosNotice({
+          type: 'error',
+          text: 'Pilih uang pas / pecahan, atau isi nominal uang diterima dahulu.',
+        });
+        return;
+      }
+      if (effectivePaidAmount < cartTotal) {
+        setPosNotice({
+          type: 'error',
+          text: 'Uang diterima kurang dari Total Bayar.',
+        });
+        return;
+      }
     }
 
     setIsLoading(true);
@@ -2505,7 +2508,10 @@ export default function WarungMakEnotPage() {
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        onClick={() => setPaymentMethod('cash')}
+                        onClick={() => {
+                          setPaymentMethod('cash');
+                          setPaidAmountInput('');
+                        }}
                         className={`touch-target rounded-xl border py-3 text-sm font-extrabold ${
                           paymentMethod === 'cash'
                             ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
@@ -2561,6 +2567,12 @@ export default function WarungMakEnotPage() {
                           </button>
                         ))}
                       </div>
+                      {!paidAmountInput.trim() && (
+                        <p className="animate-pulse rounded-xl border-2 border-[#D97706] bg-amber-50 p-2.5 text-center text-xs font-extrabold text-[#D97706]">
+                          👆 Pilih uang pas / pecahan di atas, atau ketik
+                          nominal uang yang diterima
+                        </p>
+                      )}
                       <div>
                         <label
                           htmlFor="pos-paid-amount"
@@ -2657,7 +2669,8 @@ export default function WarungMakEnotPage() {
                       isLoading ||
                       cart.length === 0 ||
                       currentBook?.status !== 'open' ||
-                      !isShiftHolder
+                      !isShiftHolder ||
+                      (paymentMethod === 'cash' && !paidAmountInput.trim())
                     }
                     onClick={handleCheckout}
                     className="touch-target w-full rounded-xl bg-[#16A34A] py-4 text-base font-extrabold text-white shadow-md hover:bg-green-700 disabled:opacity-50"
