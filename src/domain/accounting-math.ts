@@ -19,6 +19,10 @@ export const EXPENSE_CATEGORIES: CashMovementCategory[] = [
 ];
 
 /**
+ * Beban (mengurangi laba) = kas keluar kategori belanja_bahan, operasional,
+ * atau lainnya. Transfer antar kas / tarik modal WAJIB memakai kategori
+ * `modal_tambahan` agar tidak terhitung sebagai beban.
+ *
  * Validasi kategori kas sesuai arah mutasi.
  * - cash_in hanya untuk setoran modal (`modal_tambahan`). Kas tidak bisa
  *   "masuk" sebagai belanja/operasional — itu pasti salah input.

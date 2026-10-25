@@ -6,6 +6,7 @@ import {
   useIdleTimeout,
 } from '@/components/IdleTimeoutProvider';
 import * as ledger from '@/lib/client-ledger';
+import { isExpenseMovement } from '@/domain/accounting-math';
 import type { SessionUser } from '@/lib/client-ledger';
 import {
   buildFoodIllustrationDataUri,
@@ -884,6 +885,10 @@ export default function WarungMakEnotPage() {
       timer = setTimeout(() => {
         void fetchWarungState();
       }, 800);
+    }, (err) => {
+      // Koneksi realtime terputus (mis. jaringan). Data tetap bisa dimuat
+      // manual saat aksi berikutnya; catat untuk diagnosis.
+      console.error('Listener buku harian terputus:', err);
     });
     return () => {
       if (timer) clearTimeout(timer);
@@ -918,7 +923,7 @@ export default function WarungMakEnotPage() {
       .filter(
         (m) =>
           m.type === 'cash_out' &&
-          (m.category === 'belanja_bahan' || m.category === 'operasional')
+          isExpenseMovement(m)
       )
       .reduce((acc, m) => acc + m.amount, 0);
     const netProfit = totalRevenue - totalExpense;
@@ -1043,31 +1048,37 @@ export default function WarungMakEnotPage() {
 
   const preserveDraftCartToSessionStorage = useCallback(() => {
     try {
-      if (cart.length > 0) {
+      if (cart.length > 0 && user) {
         window.sessionStorage.setItem(
           DRAFT_CART_STORAGE_KEY,
-          JSON.stringify(cart)
+          JSON.stringify({ userId: user.userId, items: cart })
         );
       }
     } catch {
       // ignore storage errors
     }
-  }, [cart]);
+  }, [cart, user]);
 
-  const restoreDraftCartFromSessionStorage = useCallback(() => {
-    try {
-      const saved = window.sessionStorage.getItem(DRAFT_CART_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setCart(parsed);
-          window.sessionStorage.removeItem(DRAFT_CART_STORAGE_KEY);
+  const restoreDraftCartFromSessionStorage = useCallback(
+    (forUser: SessionUser) => {
+      try {
+        const saved = window.sessionStorage.getItem(DRAFT_CART_STORAGE_KEY);
+        if (!saved) return;
+        const parsed = JSON.parse(saved) as {
+          userId?: string;
+          items?: CartEntry[];
+        };
+        // Keranjang hanya dipulihkan oleh kasir yang sama; kasir lain mulai kosong.
+        if (parsed?.userId === forUser.userId && Array.isArray(parsed.items)) {
+          setCart(parsed.items);
         }
+        window.sessionStorage.removeItem(DRAFT_CART_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+    },
+    []
+  );
 
   const handleIdleLock = useCallback(async (reason: string) => {
     isLoggingOutRef.current = true;
@@ -1108,7 +1119,7 @@ export default function WarungMakEnotPage() {
       setActiveTab(sessionUser.role === 'owner' ? 'owner' : 'pos');
       setPinInput('');
       setAuthBanner(null);
-      restoreDraftCartFromSessionStorage();
+      restoreDraftCartFromSessionStorage(sessionUser);
       await fetchWarungState(sessionUser, false);
     } catch (err) {
       setPinInput('');
@@ -1341,7 +1352,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setPosNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan transaksi.',
+        text: ledger.humanizeError(err),
       });
     } finally {
       setIsLoading(false);
@@ -1372,8 +1383,7 @@ export default function WarungMakEnotPage() {
     } catch (err) {
       setCashFeedback({
         type: 'error',
-        text:
-          err instanceof Error ? err.message : 'Gagal menyimpan catatan kas.',
+        text: ledger.humanizeError(err),
       });
     }
   };

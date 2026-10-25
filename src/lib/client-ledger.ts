@@ -165,6 +165,21 @@ export interface SessionUser {
 
 export class ClientLedgerError extends Error {}
 
+/** Ubah error teknis Firestore menjadi pesan yang bisa dipahami kasir. */
+export function humanizeError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/unavailable|offline|network|failed to fetch/i.test(msg)) {
+    return 'Koneksi internet terputus. Periksa jaringan lalu coba lagi — transaksi BELUM tersimpan.';
+  }
+  if (/permission|insufficient/i.test(msg)) {
+    return 'Akses ditolak. Sesi mungkin berakhir — masukkan PIN lagi.';
+  }
+  if (/already exists|ALREADY_EXISTS/i.test(msg)) {
+    return 'Data bentrok (mungkin terkirim dua kali). Periksa daftar transaksi sebelum mengulang.';
+  }
+  return msg || 'Terjadi kesalahan. Coba lagi.';
+}
+
 const SESSION_TTL_MS = 15 * 60 * 1000;
 const SESSION_STORAGE_KEY = 'warung_client_session_v1';
 const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
