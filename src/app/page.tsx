@@ -3216,6 +3216,132 @@ export default function WarungMakEnotPage() {
             </div>
           )}
 
+          {/* Belum ada shift sama sekali (awal pemakaian / setelah reset):
+              tampilkan form buka shift langsung, tidak tergantung currentBook. */}
+          {user.role === 'owner' && !currentBook && (activeTab === 'closing' || activeTab === 'owner') && (
+            <section className="mx-auto max-w-md space-y-4 rounded-2xl border-2 border-[#2563EB] bg-white p-5 shadow-sm">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#0F172A]">
+                  🔓 Buka Shift Pertama
+                </h2>
+                <p className="mt-1 text-xs text-[#475569]">
+                  Belum ada shift yang dibuka. Sebagai Owner, pilih kasir yang
+                  bertugas dan isi modal laci untuk memulai.
+                </p>
+              </div>
+              <form onSubmit={handleOpenNewBook} className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor="new-book-date"
+                      className="mb-1 block text-xs font-bold text-[#475569]"
+                    >
+                      Tanggal
+                    </label>
+                    <input
+                      id="new-book-date"
+                      type="date"
+                      required
+                      value={newBookDate}
+                      onChange={(e) => setNewBookDate(e.target.value)}
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="new-book-shift"
+                      className="mb-1 block text-xs font-bold text-[#475569]"
+                    >
+                      Nama Shift
+                    </label>
+                    <input
+                      id="new-book-shift"
+                      type="text"
+                      value={newBookShiftLabel}
+                      onChange={(e) => setNewBookShiftLabel(e.target.value)}
+                      placeholder="mis. Shift Pagi"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="new-book-cashier"
+                      className="mb-1 block text-xs font-bold text-[#475569]"
+                    >
+                      Kasir Bertugas *
+                    </label>
+                    <select
+                      id="new-book-cashier"
+                      required
+                      value={newBookCashierId}
+                      onChange={(e) => setNewBookCashierId(e.target.value)}
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold"
+                    >
+                      <option value="">— Pilih kasir —</option>
+                      {usersList
+                        .filter((u) => u.isActive)
+                        .map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name} ({u.role})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="new-book-cash"
+                      className="mb-1 block text-xs font-bold text-[#475569]"
+                    >
+                      Modal Awal Laci (Rp)
+                    </label>
+                    <input
+                      id="new-book-cash"
+                      type="text"
+                      inputMode="numeric"
+                      enterKeyHint="done"
+                      required
+                      value={formatThousands(openingCashInput)}
+                      onChange={(e) =>
+                        setOpeningCashInput(parseDigits(e.target.value))
+                      }
+                      placeholder="0"
+                      className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white"
+                >
+                  🔓 Buka Shift
+                </button>
+                {closingFeedback && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-3 text-xs font-bold ${
+                      closingFeedback.type === 'success'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                        : 'border-red-300 bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {closingFeedback.text}
+                  </div>
+                )}
+              </form>
+            </section>
+          )}
+
+          {user.role !== 'owner' && !currentBook && (activeTab === 'closing' || activeTab === 'pos') && (
+            <section className="mx-auto max-w-md rounded-2xl border border-amber-300 bg-amber-50 p-5 text-center">
+              <p className="text-sm font-extrabold text-[#D97706]">
+                🔒 Belum ada shift aktif.
+              </p>
+              <p className="mt-1 text-xs font-bold text-[#991B1B]">
+                Hubungi Owner untuk membuka shift terlebih dahulu.
+              </p>
+            </section>
+          )}
+
           {/* ==================================================================
               VIEW TUTUP BUKU HARIAN & AUDIT UANG
           ================================================================== */}
