@@ -164,7 +164,7 @@ type ActiveTabKey =
 
 const DRAFT_CART_STORAGE_KEY = 'warung_mak_enot_draft_cart_v1';
 
-const STORE_ADDRESS = 'Jl. Lintas Jambi - Palembang Km 17';
+const STORE_ADDRESS = 'Jl. Lintas Jambi - Palembang, Desa Pondok Meja';
 
 /** Label kategori singkat utk chip POS: buang prefix umum & singkat. */
 function shortCategory(name: string): string {
@@ -4992,7 +4992,7 @@ export default function WarungMakEnotPage() {
                       type="text"
                       value={storeAddressInput}
                       onChange={(e) => setStoreAddressInput(e.target.value)}
-                      placeholder="Contoh: Jl. Lintas Jambi - Palembang Km 17"
+                      placeholder="Contoh: Jl. Lintas Jambi - Palembang, Desa Pondok Meja"
                       className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium text-[#0F172A]"
                     />
                     <p className="mt-1 text-[11px] text-[#475569]">
@@ -5503,7 +5503,7 @@ export default function WarungMakEnotPage() {
               <div id="receipt-print-root" className="thermal-receipt">
                 <div className="tr-center">
                   <div className="tr-store">{storeSettings.storeName}</div>
-                  <div className="tr-address tr-nowrap">
+                  <div className="tr-address">
                     {storeSettings.storeAddress || STORE_ADDRESS}
                   </div>
                   {storeSettings.qrisNmid && (

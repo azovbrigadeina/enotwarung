@@ -73,11 +73,27 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   bytes.push(...center(r.storeName, W), LF);
   bytes.push(ESC, 0x21, 0x00); // normal
   if (r.storeAddress) {
-    // Alamat: font B (lebih kecil & sempit, ~42 kolom di kertas 58mm) agar
-    // selalu muat SATU baris penuh tanpa karakter aneh.
+    // Alamat: font B (kecil & sempit, ~42 kolom di kertas 58mm). Bila lebih
+    // panjang dari satu baris, dibungkus per kata (TANPA memotong teks)
+    // sehingga alamat selalu utuh tercetak.
     const addrW = paperWidth === 80 ? 64 : 42;
+    const words = r.storeAddress.trim().split(/\s+/);
+    const lines: string[] = [];
+    let cur = '';
+    for (const w of words) {
+      const attempt = cur ? `${cur} ${w}` : w;
+      if (attempt.length > addrW && cur) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = attempt;
+      }
+    }
+    if (cur) lines.push(cur);
     bytes.push(ESC, 0x21, 0x01); // font B
-    bytes.push(...center(fitLine(r.storeAddress.trim(), addrW), addrW), LF);
+    for (const ln of lines) {
+      bytes.push(...center(ln, addrW), LF);
+    }
     bytes.push(ESC, 0x21, 0x00); // kembali font A
   }
   if (r.storeSubtitle) bytes.push(...center(r.storeSubtitle, W), LF);
