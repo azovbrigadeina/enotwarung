@@ -191,6 +191,11 @@ async function createSessionDoc(
     createdAtMs: Date.now(),
     expiresAtMs,
   });
+  // Simpan tanggal WIB berjalan untuk penegakan rules
+  await setDoc(doc(getFs(), 'system_meta', 'wib_today'), {
+    date: todayInJakarta(),
+    updatedAtMs: Date.now(),
+  });
 }
 
 async function refreshSession(): Promise<void> {
@@ -279,6 +284,27 @@ export function todayInJakarta(): string {
   return new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Jakarta',
   }).format(new Date());
+}
+
+/**
+ * True bila buku/shift berasal dari hari sebelumnya (WIB) dan belum ditutup.
+ * Shift seperti ini harus direkonsiliasi & ditutup dulu sebelum transaksi
+ * baru diizinkan — mencegah kas tercampur antar hari.
+ */
+export function isStaleShift(book: {
+  bookDate: string;
+  status: DailyBookStatus;
+}): boolean {
+  return book.status !== 'closed' && book.bookDate !== todayInJakarta();
+}
+
+/** Lempar error bila shift bukan milik hari ini (WIB). */
+function assertShiftToday(book: { bookDate: string; status: DailyBookStatus }): void {
+  if (isStaleShift(book)) {
+    throw new ClientLedgerError(
+      `Shift tanggal ${book.bookDate} belum ditutup. Tutup & rekonsiliasi shift tersebut terlebih dahulu sebelum transaksi hari ini.`
+    );
+  }
 }
 
 // ---------- Users & login ----------
@@ -485,6 +511,11 @@ export async function openDailyBook(
   if (input.bookDate > todayInJakarta()) {
     throw new ClientLedgerError('Buku tidak boleh dibuka untuk tanggal masa depan.');
   }
+  if (input.bookDate !== todayInJakarta()) {
+    throw new ClientLedgerError(
+      'Shift hanya boleh dibuka untuk tanggal hari ini (WIB). Tanggal lampau sudah tertutup otomatis.'
+    );
+  }
   if (!input.cashierUserId) {
     throw new ClientLedgerError('Pilih kasir yang bertugas pada shift ini.');
   }
@@ -632,6 +663,7 @@ export async function recordTransaction(
         : 'Shift ini belum dibuka atau sudah ditutup. Hubungi Owner.'
     );
   }
+  assertShiftToday(book);
 
   const snapshots = input.items.map((entry) => {
     const item = menu.find((m) => m.id === entry.menuItemId);
@@ -782,6 +814,7 @@ export async function recordCashMovement(
         : 'Shift ini belum dibuka atau sudah ditutup.'
     );
   }
+  assertShiftToday(book);
   assertInt(input.amount, 'Nominal kas');
   if (input.amount <= 0) {
     throw new ClientLedgerError('Nominal kas harus lebih dari 0.');

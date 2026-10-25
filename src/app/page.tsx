@@ -1843,6 +1843,39 @@ export default function WarungMakEnotPage() {
           }
         />
 
+        {/* Peringatan merah: shift hari sebelumnya belum ditutup */}
+        {currentBook && ledger.isStaleShift(currentBook) && (
+          <div
+            role="alert"
+            className="mx-auto max-w-7xl px-2.5 pt-2 sm:px-4"
+          >
+            <div className="rounded-xl border-2 border-[#DC2626] bg-red-50 p-3 shadow-sm">
+              <p className="text-sm font-extrabold text-[#DC2626]">
+                🚨 SHIFT BELUM DITUTUP — {currentBook.bookDate}
+              </p>
+              <p className="mt-1 text-xs font-bold text-[#991B1B]">
+                Shift tanggal {currentBook.bookDate} masih{' '}
+                {currentBook.status === 'menunggu_konfirmasi'
+                  ? 'menunggu konfirmasi Owner'
+                  : 'terbuka'}{' '}
+                padahal sekarang sudah {ledger.todayInJakarta()} (WIB). Semua
+                transaksi &amp; catatan kas diblokir sampai shift tersebut
+                direkonsiliasi dan ditutup
+                {currentBook.status === 'menunggu_konfirmasi'
+                  ? ' (Owner: konfirmasi tutup).'
+                  : ' (Owner: konfirmasi, atau kasir ajukan tutup lalu Owner konfirmasi).'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('closing')}
+                className="touch-target mt-2 w-full rounded-lg bg-[#DC2626] py-2 text-xs font-extrabold text-white"
+              >
+                Buka Halaman Tutup Shift Sekarang
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Navigation Tabs: Compact Minimalist Segmented Control */}
         <nav
           aria-label="Menu Utama Aplikasi"
