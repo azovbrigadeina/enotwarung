@@ -632,8 +632,11 @@ export default function WarungMakEnotPage() {
   }, [mapTransaction]);
 
   const fetchWarungState = useCallback(
-    async (applyDefaultTabForRole = false) => {
-      const currentUser = userRef.current;
+    async (
+      userOverride?: SessionUser | null,
+      applyDefaultTabForRole = false
+    ) => {
+      const currentUser = userOverride !== undefined ? userOverride : userRef.current;
       try {
         const [settings, cats, menu, books] = await Promise.all([
           ledger.getStoreSettings(),
@@ -790,7 +793,7 @@ export default function WarungMakEnotPage() {
   );
 
   useEffect(() => {
-    void fetchWarungState(true);
+    void fetchWarungState(undefined, true);
   }, [fetchWarungState]);
 
   // Realtime: saat Owner buka/kunci shift dari perangkat lain (mis. dari
@@ -961,12 +964,13 @@ export default function WarungMakEnotPage() {
         ledger.loginWithPin(candidatePin)
       );
       isLoggingOutRef.current = false;
+      userRef.current = sessionUser; // sync ref SEBELUM fetch agar owner-load jalan
       setUser(sessionUser);
       setActiveTab(sessionUser.role === 'owner' ? 'owner' : 'pos');
       setPinInput('');
       setAuthBanner(null);
       restoreDraftCartFromSessionStorage();
-      await fetchWarungState(false);
+      await fetchWarungState(sessionUser, false);
     } catch (err) {
       setPinInput('');
       setAuthError(
