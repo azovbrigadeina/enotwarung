@@ -4,7 +4,7 @@
   "description": "Kasir POS, pencatatan kas, tutup buku shift, & rekap penjualan Warung Mak Enot.",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#F8FAFC",
   "theme_color": "#2563EB",
   "icons": [

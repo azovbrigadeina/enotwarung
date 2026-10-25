@@ -252,3 +252,29 @@ nextjs-portal,
     page-break-inside: avoid;
   }
 }
+
+
+/* Landscape (PWA auto-rotate): layar lebar-pendek, perbanyak kolom kartu */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pos-menu-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .menu-card-media {
+    aspect-ratio: 21 / 9;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 900px) {
+  .pos-menu-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Panel ringkasan di landscape pendek: tidak sticky agar semua tombol bayar
+   tetap dapat dijangkau tanpa scroll berlebih. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pos-checkout-panel {
+    position: static !important;
+    max-height: none !important;
+  }
+}
