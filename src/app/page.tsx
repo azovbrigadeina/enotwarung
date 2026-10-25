@@ -837,6 +837,16 @@ export default function WarungMakEnotPage() {
     void fetchWarungState(undefined, true);
   }, [fetchWarungState]);
 
+  // Kunci scroll halaman saat POS aktif agar di landscape katalog & ringkasan
+  // punya area scroll terpisah (tombol bayar selalu terjangkau).
+  useEffect(() => {
+    const shouldLock = Boolean(user) && activeTab === 'pos';
+    document.body.classList.toggle('pos-locked', shouldLock);
+    return () => {
+      document.body.classList.remove('pos-locked');
+    };
+  }, [user, activeTab]);
+
   // Judul tab browser/PWA berkedip saat ada shift menunggu konfirmasi owner:
   // owner yang sedang di app lain tetap teringat.
   useEffect(() => {
@@ -2280,7 +2290,7 @@ export default function WarungMakEnotPage() {
               VIEW KASIR POS VISUAL (OPTIMAL ANDROID >= 6 INCI)
           ================================================================== */}
           {activeTab === 'pos' && (
-            <div className="grid grid-cols-1 gap-4 pb-20 md:grid-cols-12 md:gap-6 md:pb-4">
+            <div className="pos-split grid grid-cols-1 gap-4 pb-20 md:grid-cols-12 md:gap-6 md:pb-4">
               <section className="pos-catalog-container md:col-span-6">
                 {currentBook?.status !== 'open' ? (
                   <div
