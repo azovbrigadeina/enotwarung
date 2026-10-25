@@ -152,7 +152,7 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
   // Footer
   bytes.push(...center('Terima kasih atas kunjungan Anda', W), LF);
   bytes.push(...center('== Selamat menikmati ==', W), LF);
-  bytes.push(LF, LF, LF);
+  bytes.push(LF); // 1 baris kosong saja sebelum potong — hemat kertas
 
   // GS V 66 0 : full cut (didukung RPP02N). Printer tanpa cutter akan abaikan.
   bytes.push(GS, 0x56, 0x42, 0x00);
