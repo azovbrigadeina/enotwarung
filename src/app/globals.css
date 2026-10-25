@@ -281,8 +281,9 @@ nextjs-portal,
 
 
 /* ===== Landscape pendek: area scroll terpisah (katalog vs ringkasan) =====
-   Tujuan: kasir tidak perlu scroll sepanjang daftar menu untuk mencapai
-   tombol "Bayar". Halaman dikunci; katalog & ringkasan scroll sendiri. */
+   Katalog: scroll sendiri. Ringkasan: panel penuh tinggi layar; daftar item
+   scroll sendiri sementara metode bayar, pecahan uang, dan tombol Bayar
+   SELALU terlihat (tidak ikut ter-scroll). */
 @media (orientation: landscape) and (max-height: 560px) {
   body.pos-locked {
     overflow: hidden !important;
@@ -302,12 +303,31 @@ nextjs-portal,
   body.pos-locked .pos-split > aside {
     height: 100%;
     min-height: 0;
+    overflow: hidden;
+  }
+  /* Katalog: satu area scroll */
+  body.pos-locked .pos-split > section {
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
+  /* Panel ringkasan: flex kolom setinggi area; tidak sticky */
   body.pos-locked .pos-checkout-panel {
     position: static !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* Daftar item: satu-satunya bagian yang scroll */
+  body.pos-locked .pos-cart-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none !important;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
   /* Chip kategori tidak sticky di dalam area scroll katalog */
   body.pos-locked .pos-split > section > .no-scrollbar {

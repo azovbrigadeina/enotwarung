@@ -2500,7 +2500,7 @@ export default function WarungMakEnotPage() {
               </section>
 
               <aside ref={checkoutPanelRef} className="md:col-span-6">
-                <div className="pos-checkout-panel sticky top-20 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-md sm:p-5">
+                <div className="pos-checkout-panel sticky top-20 flex max-h-[calc(100dvh-6rem)] flex-col rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-md sm:p-5">
                   <div className="mb-4 flex items-center justify-between border-b border-[#E2E8F0] pb-3">
                     <div>
                       <h2 className="text-base font-extrabold text-[#0F172A]">
@@ -2546,7 +2546,7 @@ export default function WarungMakEnotPage() {
                       pesanan.
                     </div>
                   ) : (
-                    <div className="mb-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+                    <div className="pos-cart-list mb-4 flex-1 space-y-2 overflow-y-auto pr-1">
                       {cart.map((entry) => (
                         <div
                           key={entry.menuItemId}
