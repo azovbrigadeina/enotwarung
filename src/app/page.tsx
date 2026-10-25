@@ -509,6 +509,12 @@ export default function WarungMakEnotPage() {
   const [menuFormPresetEmoji, setMenuFormPresetEmoji] = useState<string>('🍲');
   const [menuFormUploadedDataUri, setMenuFormUploadedDataUri] = useState<string | null>(null);
   const [newCategoryName, setNewCategoryName] = useState<string>('');
+  // Pencarian katalog di tab Menu & Harga (owner)
+  const [menuCatalogSearch, setMenuCatalogSearch] = useState<string>('');
+  const [menuCatalogCategory, setMenuCatalogCategory] = useState<string>('ALL');
+  const [menuCatalogStatus, setMenuCatalogStatus] = useState<
+    'ALL' | 'active' | 'inactive'
+  >('ALL');
   const [menuFeedback, setMenuFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -1209,6 +1215,23 @@ export default function WarungMakEnotPage() {
         .filter((m): m is MenuItem => Boolean(m)),
     [frequentMenuIds, activeMenu]
   );
+
+  // Filter katalog menu untuk tab Menu & Harga.
+  const filteredCatalog = useMemo(() => {
+    const q = menuCatalogSearch.trim().toLowerCase();
+    return allMenu.filter((m) => {
+      if (q && !m.name.toLowerCase().includes(q)) return false;
+      if (
+        menuCatalogCategory !== 'ALL' &&
+        m.categoryId !== menuCatalogCategory
+      ) {
+        return false;
+      }
+      if (menuCatalogStatus === 'active' && !m.isActive) return false;
+      if (menuCatalogStatus === 'inactive' && m.isActive) return false;
+      return true;
+    });
+  }, [allMenu, menuCatalogSearch, menuCatalogCategory, menuCatalogStatus]);
 
   // Apakah shift aktif dipegang oleh user yang login (owner selalu boleh).
   const isShiftHolder = useMemo(() => {
@@ -4886,11 +4909,87 @@ export default function WarungMakEnotPage() {
 
               {/* Daftar Semua Menu (Klik Edit untuk Ubah Nama/Harga/Gambar) */}
               <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
-                <h3 className="mb-3 text-base font-extrabold text-[#0F172A]">
-                  Daftar Katalog Menu ({allMenu.length} Item)
-                </h3>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-extrabold text-[#0F172A]">
+                    Daftar Katalog Menu
+                  </h3>
+                  <span className="tabular-nums rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-extrabold text-[#2563EB]">
+                    {filteredCatalog.length} / {allMenu.length} item
+                  </span>
+                </div>
+
+                {/* Pencarian & filter katalog */}
+                <div className="mb-3 space-y-2">
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#475569]">
+                      🔍
+                    </span>
+                    <input
+                      id="catalog-search"
+                      type="text"
+                      value={menuCatalogSearch}
+                      onChange={(e) => setMenuCatalogSearch(e.target.value)}
+                      placeholder="Cari nama menu… (mis. pecel, kopi, indomi)"
+                      aria-label="Cari menu di katalog"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white py-2.5 pl-9 pr-9 text-sm font-semibold text-[#0F172A] placeholder:font-medium placeholder:text-[#94A3B8]"
+                    />
+                    {menuCatalogSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setMenuCatalogSearch('')}
+                        aria-label="Bersihkan pencarian katalog"
+                        className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-bold text-[#475569]"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      aria-label="Filter kategori katalog"
+                      value={menuCatalogCategory}
+                      onChange={(e) => setMenuCatalogCategory(e.target.value)}
+                      className="touch-target rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-[11px] font-bold text-[#0F172A]"
+                    >
+                      <option value="ALL">Semua Kategori</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-1 rounded-lg bg-[#F1F5F9] p-0.5">
+                      {(
+                        [
+                          ['ALL', 'Semua'],
+                          ['active', 'Aktif'],
+                          ['inactive', 'Nonaktif'],
+                        ] as const
+                      ).map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setMenuCatalogStatus(value)}
+                          className={`touch-target rounded-md px-2.5 py-1 text-[11px] font-extrabold ${
+                            menuCatalogStatus === value
+                              ? 'bg-[#2563EB] text-white'
+                              : 'text-[#475569]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {filteredCatalog.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-xs font-semibold text-[#475569]">
+                    Tidak ada menu yang cocok dengan pencarian/filter.
+                  </p>
+                ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {allMenu.map((item) => (
+                  {filteredCatalog.map((item) => (
                     <div
                       key={item.id}
                       className={`flex items-center gap-3 rounded-2xl border p-3 ${
@@ -4946,6 +5045,7 @@ export default function WarungMakEnotPage() {
                     </div>
                   ))}
                 </div>
+                )}
               </section>
             </div>
           )}
