@@ -191,10 +191,13 @@ async function createSessionDoc(
     createdAtMs: Date.now(),
     expiresAtMs,
   });
-  // Simpan tanggal WIB berjalan untuk penegakan rules
+  // Simpan tanggal WIB berjalan untuk penegakan rules.
+  // Wajib membawa _ses karena rules system_meta butuh sesi aktif; sesi baru
+  // ini belum masuk ke `activeSession`, jadi pakai sessionId eksplisit.
   await setDoc(doc(getFs(), 'system_meta', 'wib_today'), {
     date: todayInJakarta(),
     updatedAtMs: Date.now(),
+    _ses: sessionId,
   });
 }
 
@@ -208,6 +211,14 @@ async function refreshSession(): Promise<void> {
     { expiresAtMs: newExpiry },
     { merge: true }
   ).catch(() => {});
+  // Segarkan tanggal WIB agar penegakan shift lintas hari ikut berjalan
+  // walau app dibiarkan terbuka melewati tengah malam.
+  await setDoc(doc(getFs(), 'system_meta', 'wib_today'), {
+    date: todayInJakarta(),
+    updatedAtMs: Date.now(),
+    _ses: activeSession.sessionId,
+  }).catch(() => {});
+
   activeSession = { ...activeSession, expiresAtMs: newExpiry, lastRefreshMs: now };
   localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(activeSession));
 }
