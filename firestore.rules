@@ -30,6 +30,13 @@ service cloud.firestore {
       return value is int && value >= 0;
     }
 
+    // Kasir pemegang shift: sesi user harus sama dengan cashierUserId buku,
+    // atau sesi Owner (pengawas). Dipakai untuk membatasi transaksi & kas.
+    function isShiftHolder(bookPath) {
+      return get(bookPath).data.cashierUserId == get(/databases/$(database)/documents/sessions/$(sesId())).data.userId
+        || get(/databases/$(database)/documents/sessions/$(sesId())).data.role == 'owner';
+    }
+
     // Tanggal WIB berjalan, ditulis oleh app ke system_meta/wib_today
     // (app menghitung via Intl Asia/Jakarta saat sesi aktif).
     function wibToday() {
@@ -117,7 +124,8 @@ service cloud.firestore {
         && request.resource.data.cancelledByUserId == null
         && request.resource.data.cancelReason == null
         && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.status == 'open'
-        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.bookDate == wibToday();
+        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.bookDate == wibToday()
+        && isShiftHolder(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId));
       // Pembatalan hanya owner, hanya mengubah field pembatalan + status.
       allow update: if isOwnerSession()
         && request.resource.data.id == resource.data.id
@@ -145,7 +153,8 @@ service cloud.firestore {
         && isMoneyOk(request.resource.data.amount)
         && request.resource.data.amount > 0
         && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.status == 'open'
-        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.bookDate == wibToday();
+        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.bookDate == wibToday()
+        && isShiftHolder(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId));
       allow update, delete: if false;
     }
 

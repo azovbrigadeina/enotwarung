@@ -309,6 +309,19 @@ export function isStaleShift(book: {
   return book.status !== 'closed' && book.bookDate !== todayInJakarta();
 }
 
+/** Lempar error bila aktor bukan kasir pemegang shift ini (owner dikecualikan). */
+function assertShiftHolder(
+  actor: SessionUser,
+  book: { cashierUserId: string; cashierName: string }
+): void {
+  if (actor.role === 'owner') return;
+  if (book.cashierUserId && book.cashierUserId !== actor.userId) {
+    throw new ClientLedgerError(
+      `Shift ini dipegang oleh ${book.cashierName || 'kasir lain'}. Anda tidak dapat melakukan transaksi pada shift ini.`
+    );
+  }
+}
+
 /** Lempar error bila shift bukan milik hari ini (WIB). */
 function assertShiftToday(book: { bookDate: string; status: DailyBookStatus }): void {
   if (isStaleShift(book)) {
@@ -675,6 +688,7 @@ export async function recordTransaction(
     );
   }
   assertShiftToday(book);
+  assertShiftHolder(actor, book);
 
   const snapshots = input.items.map((entry) => {
     const item = menu.find((m) => m.id === entry.menuItemId);
@@ -826,6 +840,7 @@ export async function recordCashMovement(
     );
   }
   assertShiftToday(book);
+  assertShiftHolder(actor, book);
   assertInt(input.amount, 'Nominal kas');
   if (input.amount <= 0) {
     throw new ClientLedgerError('Nominal kas harus lebih dari 0.');
@@ -905,6 +920,7 @@ export async function submitCloseDailyBook(
   if (book.cashierUserId !== actor.userId && actor.role !== 'owner') {
     throw new ClientLedgerError('Hanya kasir pemegang shift ini yang dapat mengajukan tutup.');
   }
+  assertShiftHolder(actor, book);
 
   const agg = await computeBookAggregates(book.id);
   const recon = calculateDailyBookReconciliation({

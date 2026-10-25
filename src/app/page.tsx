@@ -1059,6 +1059,13 @@ export default function WarungMakEnotPage() {
     [frequentMenuIds, activeMenu]
   );
 
+  // Apakah shift aktif dipegang oleh user yang login (owner selalu boleh).
+  const isShiftHolder = useMemo(() => {
+    if (!user || !currentBook) return false;
+    if (user.role === 'owner') return true;
+    return !currentBook.cashierUserId || currentBook.cashierUserId === user.userId;
+  }, [user, currentBook]);
+
   const cartTotal = useMemo(
     () => cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0),
     [cart]
@@ -2049,7 +2056,7 @@ export default function WarungMakEnotPage() {
           {activeTab === 'pos' && (
             <div className="grid grid-cols-1 gap-4 pb-20 md:grid-cols-12 md:gap-6 md:pb-4">
               <section className="pos-catalog-container md:col-span-7">
-                {currentBook?.status !== 'open' && (
+                {currentBook?.status !== 'open' ? (
                   <div
                     role="alert"
                     className="mb-2.5 rounded-xl border border-red-300 bg-red-50 p-2.5 text-xs font-bold text-[#DC2626]"
@@ -2058,7 +2065,17 @@ export default function WarungMakEnotPage() {
                       ? '⏳ Shift telah diajukan tutup. Transaksi terkunci sampai Owner mengonfirmasi.'
                       : '🔒 Belum ada shift aktif. Owner harus membuka buku shift terlebih dahulu.'}
                   </div>
-                )}
+                ) : !isShiftHolder ? (
+                  <div
+                    role="alert"
+                    className="mb-2.5 rounded-xl border-2 border-[#DC2626] bg-red-50 p-3 text-xs font-bold text-[#DC2626]"
+                  >
+                    🚫 Shift aktif ini dipegang oleh{' '}
+                    <strong>{currentBook?.cashierName || 'kasir lain'}</strong>,
+                    bukan Anda. Anda tidak dapat membuat transaksi atau mencatat
+                    kas. Minta Owner menutup shift tersebut lebih dulu.
+                  </div>
+                ) : null}
 
                 {/* Quick Search Menu */}
                 <div className="mb-2.5">
@@ -2508,7 +2525,8 @@ export default function WarungMakEnotPage() {
                     disabled={
                       isLoading ||
                       cart.length === 0 ||
-                      currentBook?.status !== 'open'
+                      currentBook?.status !== 'open' ||
+                      !isShiftHolder
                     }
                     onClick={handleCheckout}
                     className="touch-target w-full rounded-xl bg-[#16A34A] py-4 text-base font-extrabold text-white shadow-md hover:bg-green-700 disabled:opacity-50"
@@ -3128,7 +3146,9 @@ export default function WarungMakEnotPage() {
 
                   <button
                     type="submit"
-                    disabled={currentBook?.status !== 'open'}
+                    disabled={
+                      currentBook?.status !== 'open' || !isShiftHolder
+                    }
                     className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white shadow hover:bg-blue-700 disabled:opacity-50"
                   >
                     Simpan Catatan Kas
