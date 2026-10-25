@@ -2795,7 +2795,7 @@ export default function WarungMakEnotPage() {
 
               {/* Fixed Bottom Thumb-Zone Checkout Bar for Android >= 6" Portrait (Compact & Minimalist) */}
               {cart.length > 0 && (
-                <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E2E8F0] bg-white/95 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
+                <div className="pos-mobile-bar fixed inset-x-0 bottom-0 z-40 border-t border-[#E2E8F0] bg-white/95 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
                   <div className="mx-auto flex max-w-lg items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="tabular-nums flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB] px-2 text-xs font-extrabold text-white">
