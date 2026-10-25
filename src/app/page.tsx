@@ -480,6 +480,8 @@ export default function WarungMakEnotPage() {
   const [closingNotesInput, setClosingNotesInput] = useState<string>('');
   const [reopenReasonInput, setReopenReasonInput] = useState<string>('');
   const [rejectCloseReasonInput, setRejectCloseReasonInput] = useState<string>('');
+  // Shift yang diajukan kasir & menunggu konfirmasi owner (untuk badge/notif)
+  const [pendingCloseShifts, setPendingCloseShifts] = useState<DailyBook[]>([]);
   const [closingFeedback, setClosingFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -650,6 +652,36 @@ export default function WarungMakEnotPage() {
     }
   }, [mapTransaction]);
 
+  const toDailyBook = useCallback(
+    (b: ledger.DailyBookRecord): DailyBook => ({
+      id: b.id,
+      bookDate: b.bookDate,
+      shiftLabel: b.shiftLabel ?? 'Shift 1',
+      cashierUserId: b.cashierUserId ?? '',
+      cashierName: b.cashierName ?? '',
+      status: b.status,
+      openedByUserId: b.openedByUserId,
+      openedAtMs: b.openedAtMs,
+      openingCashAmount: b.openingCashAmount,
+      closedByUserId: b.closedByUserId,
+      closedAtMs: b.closedAtMs,
+      submittedByUserId: b.submittedByUserId,
+      submittedAtMs: b.submittedAtMs,
+      rejectionReason: b.rejectionReason,
+      expectedCashAmount: b.expectedCashAmount,
+      actualCashCounted: b.actualCashCounted,
+      cashDifference: b.cashDifference,
+      expectedQrisAmount: b.expectedQrisAmount,
+      actualQrisCounted: b.actualQrisCounted,
+      qrisDifference: b.qrisDifference,
+      totalSalesAmount: b.totalSalesAmount,
+      totalExpenseAmount: b.totalExpenseAmount,
+      netIncomeAmount: b.netIncomeAmount,
+      closingNotes: b.closingNotes,
+    }),
+    []
+  );
+
   const fetchWarungState = useCallback(
     async (
       userOverride?: SessionUser | null,
@@ -698,35 +730,14 @@ export default function WarungMakEnotPage() {
           (b) => b.status === 'open' || b.status === 'menunggu_konfirmasi'
         );
         const latest = books[books.length - 1] ?? null;
+        setPendingCloseShifts(
+          books
+            .filter((b) => b.status === 'menunggu_konfirmasi')
+            .map(toDailyBook)
+        );
         const currentBookRec =
           currentUser?.role === 'owner' ? activeOpen ?? latest : activeOpen ?? latest;
         if (currentBookRec) {
-          const toDailyBook = (b: ledger.DailyBookRecord): DailyBook => ({
-            id: b.id,
-            bookDate: b.bookDate,
-            shiftLabel: b.shiftLabel ?? 'Shift 1',
-            cashierUserId: b.cashierUserId ?? '',
-            cashierName: b.cashierName ?? '',
-            status: b.status,
-            openedByUserId: b.openedByUserId,
-            openedAtMs: b.openedAtMs,
-            openingCashAmount: b.openingCashAmount,
-            closedByUserId: b.closedByUserId,
-            closedAtMs: b.closedAtMs,
-            submittedByUserId: b.submittedByUserId,
-            submittedAtMs: b.submittedAtMs,
-            rejectionReason: b.rejectionReason,
-            expectedCashAmount: b.expectedCashAmount,
-            actualCashCounted: b.actualCashCounted,
-            cashDifference: b.cashDifference,
-            expectedQrisAmount: b.expectedQrisAmount,
-            actualQrisCounted: b.actualQrisCounted,
-            qrisDifference: b.qrisDifference,
-            totalSalesAmount: b.totalSalesAmount,
-            totalExpenseAmount: b.totalExpenseAmount,
-            netIncomeAmount: b.netIncomeAmount,
-            closingNotes: b.closingNotes,
-          });
           const book = toDailyBook(currentBookRec);
           setCurrentBook(book);
           // Jangan prefill dengan angka sistem: kasir wajib menghitung fisik
@@ -815,12 +826,39 @@ export default function WarungMakEnotPage() {
     void fetchWarungState(undefined, true);
   }, [fetchWarungState]);
 
+  // Judul tab browser/PWA berkedip saat ada shift menunggu konfirmasi owner:
+  // owner yang sedang di app lain tetap teringat.
+  useEffect(() => {
+    const pending = pendingCloseShifts.length;
+    if (user?.role !== 'owner' || pending === 0) {
+      document.title = 'Warung Mak Enot — Kasir & Pembukuan Harian';
+      return;
+    }
+    let flip = false;
+    const t = setInterval(() => {
+      flip = !flip;
+      document.title = flip
+        ? `⏳ ${pending} shift menunggu konfirmasi!`
+        : 'Warung Mak Enot — Kasir & Pembukuan Harian';
+    }, 1500);
+    return () => {
+      clearInterval(t);
+      document.title = 'Warung Mak Enot — Kasir & Pembukuan Harian';
+    };
+  }, [user?.role, pendingCloseShifts.length]);
+
   // Realtime: saat Owner buka/kunci shift dari perangkat lain (mis. dari
   // rumah), layar kasir ikut berubah tanpa refresh manual.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const unsubscribe = ledger.watchDailyBooks(() => {
-      // Debounce 800ms agar tidak menimpa input yang sedang diisi kasir
+    const unsubscribe = ledger.watchDailyBooks((books) => {
+      // Notifikasi pending shift diperbarui SEGERA (tanpa debounce) supaya
+      // owner tahu cepat; data lain di-debounce agar tidak menimpa input kasir.
+      setPendingCloseShifts(
+        books
+          .filter((b) => b.status === 'menunggu_konfirmasi')
+          .map(toDailyBook)
+      );
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchWarungState();
@@ -831,7 +869,7 @@ export default function WarungMakEnotPage() {
       unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [toDailyBook]);
 
   // Muat semua transaksi (lintas buku) untuk filter hari/bulan/tahun.
   useEffect(() => {
@@ -1977,6 +2015,34 @@ export default function WarungMakEnotPage() {
           }
         />
 
+        {/* Notifikasi: shift menunggu konfirmasi Owner */}
+        {user.role === 'owner' && pendingCloseShifts.length > 0 && (
+          <div className="mx-auto max-w-7xl px-2.5 pt-2 sm:px-4">
+            <div className="rounded-xl border-2 border-[#D97706] bg-amber-50 p-3 shadow-sm">
+              <p className="text-sm font-extrabold text-[#D97706]">
+                ⏳ {pendingCloseShifts.length} shift menunggu konfirmasi Anda
+              </p>
+              {pendingCloseShifts.map((b) => (
+                <p
+                  key={b.id}
+                  className="tabular-nums mt-1 text-xs font-bold text-[#92400E]"
+                >
+                  • {b.shiftLabel} ({b.bookDate}) — kasir {b.cashierName || '—'},
+                  selisih tunai {formatRupiah(b.cashDifference ?? 0)}, QRIS{' '}
+                  {formatRupiah(b.qrisDifference ?? 0)}
+                </p>
+              ))}
+              <button
+                type="button"
+                onClick={() => setActiveTab('closing')}
+                className="touch-target mt-2 w-full rounded-lg bg-[#D97706] py-2 text-xs font-extrabold text-white"
+              >
+                Konfirmasi Sekarang
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Peringatan merah: shift hari sebelumnya belum ditutup */}
         {currentBook && ledger.isStaleShift(currentBook) && (
           <div
@@ -2075,7 +2141,14 @@ export default function WarungMakEnotPage() {
                       : 'text-[#475569] hover:text-[#0F172A]'
                   }`}
                 >
-                  <span>📘</span>
+                  <span className="relative">
+                    📘
+                    {pendingCloseShifts.length > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#DC2626] text-[8px] font-extrabold text-white">
+                        {pendingCloseShifts.length}
+                      </span>
+                    )}
+                  </span>
                   <span className="truncate">Tutup Buku</span>
                 </button>
                 <button
@@ -2164,7 +2237,14 @@ export default function WarungMakEnotPage() {
                       : 'text-[#475569] hover:text-[#0F172A]'
                   }`}
                 >
-                  <span>📘</span>
+                  <span className="relative">
+                    📘
+                    {pendingCloseShifts.length > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#D97706] text-[8px] font-extrabold text-white">
+                        !
+                      </span>
+                    )}
+                  </span>
                   <span className="truncate">Tutup Buku</span>
                 </button>
                 <button
