@@ -405,6 +405,7 @@ export default function WarungMakEnotPage() {
   const [currentBook, setCurrentBook] = useState<DailyBook | null>(null);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [allTransactions, setAllTransactions] = useState<TransactionRecord[]>([]);
+  const [allCashMovements, setAllCashMovements] = useState<CashMovementRecord[]>([]);
   const [txFilter, setTxFilter] = useState<{
     day: string;
     month: string;
@@ -622,8 +623,25 @@ export default function WarungMakEnotPage() {
   const refreshAllTransactions = useCallback(async () => {
     setTxFilterLoading(true);
     try {
-      const all = await ledger.listAllTransactions();
+      const [all, moves] = await Promise.all([
+        ledger.listAllTransactions(),
+        ledger.listAllCashMovements(),
+      ]);
       setAllTransactions(all.map(mapTransaction).reverse());
+      setAllCashMovements(
+        moves.map((m) => ({
+          id: m.id,
+          dailyBookId: m.dailyBookId,
+          type: m.type,
+          source: m.source,
+          category: m.category,
+          amount: m.amount,
+          notes: m.notes,
+          createdByUserId: m.createdByUserId,
+          createdByName: m.createdByName,
+          createdAt: new Date(m.createdAtMs).toISOString(),
+        }))
+      );
     } catch (err) {
       console.error('Gagal memuat riwayat transaksi:', err);
     } finally {
@@ -818,6 +836,67 @@ export default function WarungMakEnotPage() {
   useEffect(() => {
     void refreshAllTransactions();
   }, [refreshAllTransactions]);
+
+  // Statistik all-time untuk kartu Owner di tab Transaksi.
+  const allTimeStats = useMemo(() => {
+    const paid = allTransactions.filter((t) => t.status === 'paid');
+    const cancelled = allTransactions.filter((t) => t.status === 'cancelled');
+    const totalRevenue = paid.reduce((acc, t) => acc + t.totalAmount, 0);
+    const totalCash = paid
+      .filter((t) => t.paymentMethod === 'cash')
+      .reduce((acc, t) => acc + t.totalAmount, 0);
+    const totalQris = paid
+      .filter((t) => t.paymentMethod === 'qris')
+      .reduce((acc, t) => acc + t.totalAmount, 0);
+    const portion = paid.reduce(
+      (acc, t) =>
+        acc + t.items.reduce((a, it) => a + it.quantity, 0),
+      0
+    );
+    // Beban = kas keluar kategori belanja_bahan & operasional (konsisten dgn rekap)
+    const totalExpense = allCashMovements
+      .filter(
+        (m) =>
+          m.type === 'cash_out' &&
+          (m.category === 'belanja_bahan' || m.category === 'operasional')
+      )
+      .reduce((acc, m) => acc + m.amount, 0);
+    const netProfit = totalRevenue - totalExpense;
+    const shiftCount = new Set(paid.map((t) => t.dailyBookId)).size;
+    const dayCount = new Set(
+      paid.map((t) => new Date(t.createdAt).toISOString().slice(0, 10))
+    ).size;
+    // Menu terlaris all-time
+    const menuMap = new Map<string, { name: string; qty: number; revenue: number }>();
+    for (const t of paid) {
+      for (const it of t.items) {
+        const e = menuMap.get(it.menuItemId) ?? {
+          name: it.itemNameSnapshot,
+          qty: 0,
+          revenue: 0,
+        };
+        e.qty += it.quantity;
+        e.revenue += it.lineTotal;
+        menuMap.set(it.menuItemId, e);
+      }
+    }
+    const topMenus = Array.from(menuMap.values())
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 3);
+    return {
+      totalRevenue,
+      totalCash,
+      totalQris,
+      portion,
+      totalExpense,
+      netProfit,
+      paidCount: paid.length,
+      cancelledCount: cancelled.length,
+      shiftCount,
+      dayCount,
+      topMenus,
+    };
+  }, [allTransactions, allCashMovements]);
 
   const filteredTransactions = useMemo(() => {
     const day = Number(txFilter.day);
@@ -1997,18 +2076,6 @@ export default function WarungMakEnotPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('guide')}
-                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
-                    activeTab === 'guide'
-                      ? 'bg-[#2563EB] text-white shadow-sm'
-                      : 'text-[#475569] hover:text-[#0F172A]'
-                  }`}
-                >
-                  <span>📖</span>
-                  <span className="truncate">Panduan</span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => setActiveTab('cash')}
                   className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
                     activeTab === 'cash'
@@ -2030,6 +2097,18 @@ export default function WarungMakEnotPage() {
                 >
                   <span>🍛</span>
                   <span className="truncate">Kasir POS</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('guide')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'guide'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>📖</span>
+                  <span className="truncate">Panduan</span>
                 </button>
               </div>
             ) : (
@@ -2660,6 +2739,111 @@ export default function WarungMakEnotPage() {
           {/* ==================================================================
               VIEW KHUSUS KASIR: DAFTAR TRANSAKSI HARI INI SAJA (RINGKAS)
           ================================================================== */}
+          {activeTab === 'today_tx' && user.role === 'owner' && (
+            <div className="mb-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    📈 Ringkasan Usaha (All Time)
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Akumulasi seluruh transaksi sejak awal, lintas hari & shift
+                  </p>
+                </div>
+                <span className="tabular-nums rounded-xl bg-[#0F172A] px-3 py-1.5 text-xs font-extrabold text-white">
+                  {allTimeStats.dayCount} hari • {allTimeStats.shiftCount} shift
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="rounded-2xl border-2 border-[#16A34A] bg-emerald-50 p-4">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#16A34A]">
+                    Total Penjualan
+                  </p>
+                  <p className="tabular-nums mt-1 text-2xl font-extrabold leading-tight text-[#0F172A]">
+                    {formatRupiah(allTimeStats.totalRevenue)}
+                  </p>
+                  <p className="tabular-nums mt-1 text-[11px] font-bold text-[#475569]">
+                    {allTimeStats.paidCount} nota lunas
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border-2 border-[#2563EB] bg-blue-50 p-4">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#2563EB]">
+                    Laba Kotor (Penjualan − Beban)
+                  </p>
+                  <p
+                    className={`tabular-nums mt-1 text-2xl font-extrabold leading-tight ${
+                      allTimeStats.netProfit >= 0
+                        ? 'text-[#0F172A]'
+                        : 'text-[#DC2626]'
+                    }`}
+                  >
+                    {formatRupiah(allTimeStats.netProfit)}
+                  </p>
+                  <p className="tabular-nums mt-1 text-[11px] font-bold text-[#DC2626]">
+                    Beban: {formatRupiah(allTimeStats.totalExpense)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border-2 border-[#EA580C] bg-amber-50 p-4">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#EA580C]">
+                    Total Porsi Terjual
+                  </p>
+                  <p className="tabular-nums mt-1 text-2xl font-extrabold leading-tight text-[#0F172A]">
+                    {allTimeStats.portion}
+                  </p>
+                  <p className="tabular-nums mt-1 text-[11px] font-bold text-[#475569]">
+                    Tunai {formatRupiah(allTimeStats.totalCash)} • QRIS{' '}
+                    {formatRupiah(allTimeStats.totalQris)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border-2 border-[#DC2626] bg-red-50 p-4">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#DC2626]">
+                    Nota Dibatalkan
+                  </p>
+                  <p className="tabular-nums mt-1 text-2xl font-extrabold leading-tight text-[#0F172A]">
+                    {allTimeStats.cancelledCount}
+                  </p>
+                  <p className="tabular-nums mt-1 text-[11px] font-bold text-[#475569]">
+                    {allTimeStats.paidCount + allTimeStats.cancelledCount > 0
+                      ? `${((allTimeStats.cancelledCount / (allTimeStats.paidCount + allTimeStats.cancelledCount)) * 100).toFixed(1)}% dari total nota`
+                      : 'Belum ada nota'}
+                  </p>
+                </div>
+              </div>
+
+              {allTimeStats.topMenus.length > 0 && (
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
+                  <p className="mb-2 text-xs font-extrabold uppercase tracking-wide text-[#475569]">
+                    🏆 Menu Terlaris Sepanjang Waktu
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {allTimeStats.topMenus.map((m, i) => (
+                      <div
+                        key={m.name}
+                        className="flex items-center gap-2 rounded-xl bg-[#F8FAFC] p-2.5"
+                      >
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EA580C] text-xs font-extrabold text-white">
+                          {i + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-[#0F172A]">
+                            {m.name}
+                          </p>
+                          <p className="tabular-nums text-[11px] font-bold text-[#475569]">
+                            {m.qty} porsi • {formatRupiah(m.revenue)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === 'today_tx' && (
             <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
@@ -3016,6 +3200,41 @@ export default function WarungMakEnotPage() {
                       <li>Sebelum ajukan tutup shift, siapkan uang laci rapi per pecahan agar hitungan cepat dan tepat.</li>
                       <li>Hanya kasir pemegang shift yang boleh mengajukan tutup shift ini.</li>
                       <li>Lupa PIN atau salah input? Laporkan ke Owner — jangan coba akali sendiri.</li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-5 shadow-sm">
+                    <h3 className="mb-3 text-base font-extrabold text-[#4F46E5]">
+                      📈 Ringkasan Usaha & Cetak Laporan (Owner)
+                    </h3>
+                    <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                      <li>
+                        Tab <strong>Transaksi</strong> menampilkan kartu ringkasan
+                        <em> all time</em>: total penjualan, laba kotor (penjualan −
+                        beban), total porsi, nota dibatalkan, serta 3 menu terlaris.
+                      </li>
+                      <li>
+                        Filter hari/bulan/tahun di bawah kartu memfilter daftar
+                        nota &amp; laporan cetak — kartu ringkasan tetap all time
+                        sebagai gambaran kesehatan usaha.
+                      </li>
+                      <li>
+                        Tombol <strong>🖨️ Cetak Laporan</strong> menghasilkan
+                        laporan A4: tabel semua nota periode terpilih (item,
+                        metode bayar, status + alasan batal) dan rekap total
+                        tunai/QRIS/penjualan.
+                      </li>
+                      <li>
+                        Laba kotor dihitung dari penjualan lunas dikurangi kas
+                        keluar kategori belanja bahan &amp; operasional. Tarik
+                        modal dan transfer antar kas tidak dihitung beban.
+                      </li>
+                      <li>
+                        Satu shift hanya untuk satu kasir. Kasir lain yang login
+                        tidak dapat bertransaksi pada shift tersebut — ini yang
+                        menjaga agar setiap rupiah dapat diaudit ke kasir yang
+                        bertanggung jawab.
+                      </li>
                     </ul>
                   </div>
 

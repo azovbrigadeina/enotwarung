@@ -892,6 +892,12 @@ export async function listCashMovements(bookId: string): Promise<CashMovementRec
     .sort((a, b) => a.createdAtMs - b.createdAtMs);
 }
 
+/** Semua mutasi kas lintas buku (untuk statistik all-time Owner). */
+export async function listAllCashMovements(): Promise<CashMovementRecord[]> {
+  const snap = await getDocs(collection(getFs(), 'cash_movements'));
+  return snap.docs.map((d) => d.data() as CashMovementRecord);
+}
+
 // ---------- Tutup / buka buku (alur shift) ----------
 
 /** Kasir mengajukan tutup shift. Buku langsung terkunci dari transaksi baru. */
