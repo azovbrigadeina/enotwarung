@@ -55,6 +55,64 @@ function center(text: string, width: number): number[] {
   return utf8Bytes(' '.repeat(pad) + t);
 }
 
+/**
+ * Pecah alamat menjadi baris-baris rapi:
+ * 1) utamakan potong setelah koma (batas alamat logis),
+ * 2) bila masih kepanjangan, pecah dua baris SEIMBANG (bukan rakus) agar
+ *    tidak ada satu kata yang tersisa sendirian di baris terakhir.
+ */
+export function wrapAddress(text: string, width: number): string[] {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (clean.length <= width) return [clean];
+
+  // 1) potong per segmen koma
+  const segments = clean
+    .split(/,\s*/)
+    .map((seg, i, arr) => (i < arr.length - 1 ? `${seg},` : seg))
+    .filter(Boolean);
+
+  const lines: string[] = [];
+  const pushWrapped = (seg: string) => {
+    if (seg.length <= width) {
+      lines.push(seg);
+      return;
+    }
+    const words = seg.split(' ');
+    // pecah seimbang bila muat 2 baris
+    if (seg.length <= width * 2) {
+      let best = words.length - 1;
+      let bestScore = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' ');
+        const b = words.slice(i).join(' ');
+        const score = Math.max(a.length, b.length);
+        if (score < bestScore) {
+          bestScore = score;
+          best = i;
+        }
+      }
+      lines.push(words.slice(0, best).join(' '));
+      lines.push(words.slice(best).join(' '));
+      return;
+    }
+    // lebih dari 2 baris: greedy
+    let cur = '';
+    for (const w of words) {
+      const attempt = cur ? `${cur} ${w}` : w;
+      if (attempt.length > width && cur) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = attempt;
+      }
+    }
+    if (cur) lines.push(cur);
+  };
+
+  for (const seg of segments) pushWrapped(seg);
+  return lines;
+}
+
 function dashLine(width: number): number[] {
   return utf8Bytes('-'.repeat(width));
 }
@@ -77,19 +135,7 @@ export function buildEscPos(r: EscPosReceipt, paperWidth: 58 | 80 = 58): Uint8Ar
     // panjang dari satu baris, dibungkus per kata (TANPA memotong teks)
     // sehingga alamat selalu utuh tercetak.
     const addrW = paperWidth === 80 ? 64 : 42;
-    const words = r.storeAddress.trim().split(/\s+/);
-    const lines: string[] = [];
-    let cur = '';
-    for (const w of words) {
-      const attempt = cur ? `${cur} ${w}` : w;
-      if (attempt.length > addrW && cur) {
-        lines.push(cur);
-        cur = w;
-      } else {
-        cur = attempt;
-      }
-    }
-    if (cur) lines.push(cur);
+    const lines = wrapAddress(r.storeAddress, addrW);
     bytes.push(ESC, 0x21, 0x01); // font B
     for (const ln of lines) {
       bytes.push(...center(ln, addrW), LF);

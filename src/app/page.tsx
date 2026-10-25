@@ -16,6 +16,7 @@ import {
   buildEscPos,
   isBluetoothPrintingSupported,
   printEscPosViaBluetooth,
+  wrapAddress,
 } from '@/lib/escpos';
 
 type PublicUserSummary = {
@@ -5504,7 +5505,11 @@ export default function WarungMakEnotPage() {
                 <div className="tr-center">
                   <div className="tr-store">{storeSettings.storeName}</div>
                   <div className="tr-address">
-                    {storeSettings.storeAddress || STORE_ADDRESS}
+                    {wrapAddress(storeSettings.storeAddress || STORE_ADDRESS, 42).map(
+                      (line) => (
+                        <div key={line}>{line}</div>
+                      )
+                    )}
                   </div>
                   {storeSettings.qrisNmid && (
                     <div className="tr-muted">NMID: {storeSettings.qrisNmid}</div>
