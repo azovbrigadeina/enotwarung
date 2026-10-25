@@ -280,6 +280,217 @@ nextjs-portal,
 }
 
 
+/* ===== Landscape pendek: dua area scroll independen =====
+   Kiri: katalog menu. Kanan: panel ringkasan (item -> metode bayar ->
+   pecahan -> total -> tombol bayar) yang bisa di-scroll sendiri.
+   Halaman dikunci agar tidak scroll global. */
+@media (orientation: landscape) and (max-height: 560px) {
+  body.pos-locked {
+    overflow: hidden !important;
+  }
+  body.pos-locked main {
+    height: calc(100dvh - 97px);
+    padding-top: 0.375rem !important;
+    padding-bottom: 0.375rem !important;
+    overflow: hidden;
+  }
+  /* Paksa 2 kolom walau lebar < 768px (HP landscape 740x360) */
+  body.pos-locked .pos-split {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    gap: 0.75rem !important;
+    height: 100%;
+    padding-bottom: 0 !important;
+    overflow: hidden;
+  }
+  /* Katalog: scroll sendiri */
+  body.pos-locked .pos-split > section {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* Panel ringkasan: scroll sendiri (semua kontrol pembayaran terjangkau) */
+  body.pos-locked .pos-split > aside {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  body.pos-locked .pos-checkout-panel {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    display: block;
+  }
+  /* Daftar item tidak perlu scroll internal; ikut scroll panel */
+  body.pos-locked .pos-cart-list {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  /* Chip kategori tidak sticky di dalam area scroll katalog */
+  body.pos-locked .pos-split > section > .no-scrollbar {
+    position: static !important;
+  }
+  /* Bottom bar mobile tidak dipakai di landscape */
+  body.pos-locked .pos-mobile-bar {
+    display: none !important;
+  }
+}
+
+/* Print: hanya struk yang tercetak.
+   Isi struk diklon ke #print-area sebelum window.print()
+   (lihat handlePrintReceipt di page.tsx).
+   Format: struk thermal 58mm (paper roll standar mini printer POS). */
+@page {
+  /* Roll thermal 58mm (RPP02N): tinggi auto mengikuti isi struk, margin 0. */
+  size: 58mm auto;
+  margin: 0;
+}
+@media print {
+  html,
+  body {
+    width: 58mm !important;
+    background: #fff !important;
+  }
+  body.printing-receipt > *:not(#print-area) {
+    display: none !important;
+  }
+  body.printing-receipt #print-area {
+    display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+  /* .thermal-receipt: GUNAKAN PERSIS gaya preview (54mm) agar hasil cetak
+     identik. Kertas 58mm menyisakan margin fisik printer, tidak masalah. */
+  body.printing-receipt .thermal-receipt {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    padding: 0 !important;
+  }
+}
+
+/* ====== Tampilan struk thermal (di dialog & di print) ====== */
+.thermal-receipt {
+  width: 100%;
+  max-width: 54mm;
+  margin: 0 auto;
+  padding: 3mm;
+  background: #fff;
+  color: #0f172a;
+  font-family: 'Courier New', ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  border: 1px dashed #cbd5e1;
+}
+.tr-center {
+  text-align: center;
+}
+.tr-store {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tr-muted {
+  color: #475569;
+  font-size: 10px;
+}
+/* Alamat toko: dipaksa satu baris di kertas 58mm. */
+.tr-nowrap {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tr-address {
+  color: #475569;
+  font-size: 7.5px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.tr-dash {
+  border-top: 1px dashed #94a3b8;
+  margin: 4px 0;
+}
+.tr-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tr-total {
+  font-size: 13px;
+  font-weight: 800;
+}
+.tr-item {
+  margin-bottom: 3px;
+}
+.tr-item-name {
+  font-weight: 700;
+  word-break: break-word;
+}
+.tr-item-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: #334155;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.tr-cancel {
+  color: #dc2626;
+  font-weight: 800;
+}
+
+
+/* Print: laporan transaksi lengkap (A4) */
+@media print {
+  body.printing-report > *:not(#report-print-area) {
+    display: none !important;
+  }
+  body.printing-report #report-print-area {
+    display: block !important;
+    position: static !important;
+  }
+  body.printing-report table {
+    page-break-inside: auto;
+  }
+  body.printing-report tr {
+    page-break-inside: avoid;
+  }
+}
+
+
+/* Landscape (PWA auto-rotate): layar lebar-pendek, perbanyak kolom kartu */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pos-menu-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .menu-card-media {
+    aspect-ratio: 21 / 9;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 900px) {
+  .pos-menu-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Panel ringkasan di landscape pendek: tidak sticky agar semua tombol bayar
+   tetap dapat dijangkau tanpa scroll berlebih. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pos-checkout-panel {
+    position: static !important;
+    max-height: none !important;
+  }
+}
+
+
 /* ===== Landscape pendek: area scroll terpisah (katalog vs ringkasan) =====
    Katalog: scroll sendiri. Ringkasan: panel penuh tinggi layar; daftar item
    scroll sendiri sementara metode bayar, pecahan uang, dan tombol Bayar
