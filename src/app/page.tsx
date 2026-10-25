@@ -165,6 +165,17 @@ const DRAFT_CART_STORAGE_KEY = 'warung_mak_enot_draft_cart_v1';
 
 const STORE_ADDRESS = 'Jl. Lintas Jambi - Palembang Km 17';
 
+/** Label kategori singkat utk chip POS: buang prefix umum & singkat. */
+function shortCategory(name: string): string {
+  return name
+    .replace(/^Minuman Saset \/ Instan$/i, 'Saset/Instan')
+    .replace(/^Minuman Suplemen \/ Energi$/i, 'Suplemen')
+    .replace(/^Menu Sarapan \/ Nasi & Lontong$/i, 'Sarapan/Lontong')
+    .replace(/^Pecel & Olahan Ayam\/Bebek\/Lele$/i, 'Pecel/Ayam/Bebek/Lele')
+    .replace(/^Minuman /i, '')
+    .replace(/^Ekstra /i, '');
+}
+
 function formatRupiah(amount: number): string {
   const sign = amount < 0 ? '- ' : '';
   return `${sign}Rp ${Math.abs(amount).toLocaleString('id-ID')}`;
@@ -2270,7 +2281,7 @@ export default function WarungMakEnotPage() {
           ================================================================== */}
           {activeTab === 'pos' && (
             <div className="grid grid-cols-1 gap-4 pb-20 md:grid-cols-12 md:gap-6 md:pb-4">
-              <section className="pos-catalog-container md:col-span-7">
+              <section className="pos-catalog-container md:col-span-6">
                 {currentBook?.status !== 'open' ? (
                   <div
                     role="alert"
@@ -2390,13 +2401,13 @@ export default function WarungMakEnotPage() {
                       key={cat.id}
                       type="button"
                       onClick={() => setSelectedCategoryId(cat.id)}
-                      className={`flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                      className={`flex h-7 shrink-0 items-center rounded-full px-2.5 text-[10px] font-bold whitespace-nowrap transition active:scale-95 sm:text-[11px] ${
                         selectedCategoryId === cat.id
                           ? 'bg-[#EA580C] text-white shadow-sm'
                           : 'border border-[#E2E8F0] bg-white text-[#475569]'
                       }`}
                     >
-                      {cat.name}
+                      {shortCategory(cat.name)}
                     </button>
                   ))}
                 </div>
@@ -2431,28 +2442,20 @@ export default function WarungMakEnotPage() {
                                 🍲
                               </div>
                             )}
-                            <span className="absolute left-2 top-2 rounded-lg bg-[#0F172A]/80 px-2 py-0.5 text-[10px] font-bold text-white">
-                              {item.categoryName}
-                            </span>
                             {inCart && (
                               <span className="tabular-nums absolute right-2 top-2 flex h-8 min-w-8 items-center justify-center rounded-full bg-[#2563EB] px-2 text-xs font-extrabold text-white shadow">
                                 {inCart.quantity}x
                               </span>
                             )}
                           </div>
-                          <div className="flex flex-1 flex-col justify-between p-2 sm:p-2.5">
-                            <h3 className="line-clamp-1 text-xs font-extrabold text-[#0F172A] sm:text-sm">
+                          <div className="flex flex-1 flex-col justify-between p-1.5 sm:p-2">
+                            <h3 className="line-clamp-2 min-h-[2.1em] text-[11px] font-extrabold leading-[1.15] text-[#0F172A] sm:text-xs">
                               {item.name}
                             </h3>
                             <div className="mt-1 flex items-center justify-between">
                               <span className="tabular-nums text-xs font-extrabold text-[#16A34A] sm:text-sm">
                                 {formatRupiah(item.salePrice)}
                               </span>
-                              {!inCart && (
-                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB]">
-                                  + Pilih
-                                </span>
-                              )}
                             </div>
                           </div>
                         </button>
@@ -2486,7 +2489,7 @@ export default function WarungMakEnotPage() {
                 </div>
               </section>
 
-              <aside ref={checkoutPanelRef} className="md:col-span-5">
+              <aside ref={checkoutPanelRef} className="md:col-span-6">
                 <div className="sticky top-20 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-md sm:p-5">
                   <div className="mb-4 flex items-center justify-between border-b border-[#E2E8F0] pb-3">
                     <div>
