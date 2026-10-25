@@ -1973,6 +1973,18 @@ export default function WarungMakEnotPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('today_tx')}
+                  className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
+                    activeTab === 'today_tx'
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>🧾</span>
+                  <span className="truncate">Transaksi</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('closing')}
                   className={`flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition sm:text-xs ${
                     activeTab === 'closing'
