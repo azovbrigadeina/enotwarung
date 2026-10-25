@@ -234,3 +234,21 @@ nextjs-portal,
   color: #dc2626;
   font-weight: 800;
 }
+
+
+/* Print: laporan transaksi lengkap (A4) */
+@media print {
+  body.printing-report > *:not(#report-print-area) {
+    display: none !important;
+  }
+  body.printing-report #report-print-area {
+    display: block !important;
+    position: static !important;
+  }
+  body.printing-report table {
+    page-break-inside: auto;
+  }
+  body.printing-report tr {
+    page-break-inside: avoid;
+  }
+}

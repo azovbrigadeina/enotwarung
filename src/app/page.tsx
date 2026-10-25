@@ -1690,8 +1690,48 @@ export default function WarungMakEnotPage() {
     }, 500);
   };
 
+  // Cetak laporan transaksi lengkap sesuai periode filter (khusus Owner).
+  const handlePrintTransactionReport = () => {
+    if (!reportAreaRef.current) return;
+    let area = document.getElementById('report-print-area');
+    if (!area) {
+      area = document.createElement('div');
+      area.id = 'report-print-area';
+      area.style.display = 'none';
+      document.body.appendChild(area);
+    }
+    area.innerHTML = reportAreaRef.current.innerHTML;
+    document.body.classList.add('printing-report');
+    area.style.display = 'block';
+    window.print();
+    setTimeout(() => {
+      document.body.classList.remove('printing-report');
+      area?.remove();
+    }, 500);
+  };
+
   // Cetak langsung ke printer thermal Bluetooth (ESC/POS) — Android/PC Chrome.
   const [btPrinting, setBtPrinting] = useState(false);
+  const reportAreaRef = useRef<HTMLDivElement | null>(null);
+  const reportGeneratedAt = new Date().toLocaleString('id-ID', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+  const periodLabel = `${txFilter.day} ${monthOptions[Number(txFilter.month) - 1]} ${txFilter.year}`;
+  const paidReportTx = filteredTransactions.filter((t) => t.status === 'paid');
+  const cancelledReportTx = filteredTransactions.filter(
+    (t) => t.status === 'cancelled'
+  );
+  const reportTotalPaid = paidReportTx.reduce(
+    (acc, t) => acc + t.totalAmount,
+    0
+  );
+  const reportTotalCash = paidReportTx
+    .filter((t) => t.paymentMethod === 'cash')
+    .reduce((acc, t) => acc + t.totalAmount, 0);
+  const reportTotalQris = paidReportTx
+    .filter((t) => t.paymentMethod === 'qris')
+    .reduce((acc, t) => acc + t.totalAmount, 0);
   const [btNotice, setBtNotice] = useState<string | null>(null);
   const handleBluetoothPrint = async () => {
     if (!receiptTx) return;
@@ -2619,9 +2659,21 @@ export default function WarungMakEnotPage() {
                     Catatan nota pesanan pelanggan berdasarkan filter hari, bulan, dan tahun
                   </p>
                 </div>
-                <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
-                  {filteredTransactions.filter((t) => t.status === 'paid').length} Transaksi Lunas
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
+                    {filteredTransactions.filter((t) => t.status === 'paid').length} Transaksi Lunas
+                  </span>
+                  {user.role === 'owner' && (
+                    <button
+                      type="button"
+                      onClick={handlePrintTransactionReport}
+                      className="touch-target rounded-xl bg-[#0F172A] px-3 py-1.5 text-xs font-extrabold text-white"
+                      title="Cetak laporan transaksi lengkap periode ini"
+                    >
+                      🖨️ Cetak Laporan
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="mb-4 flex flex-wrap items-end gap-2">
@@ -5200,6 +5252,75 @@ export default function WarungMakEnotPage() {
             </div>
           )}
         </dialog>
+
+        {/* Laporan transaksi lengkap untuk dicetak (tersembunyi di layar) */}
+        <div ref={reportAreaRef} style={{ display: 'none' }} aria-hidden="true">
+          <h1 style={{ textAlign: 'center', fontSize: 18, fontWeight: 800, margin: 0 }}>
+            {storeSettings.storeName}
+          </h1>
+          <p style={{ textAlign: 'center', fontSize: 11, color: '#475569', margin: '2px 0 0' }}>
+            {storeSettings.storeAddress || STORE_ADDRESS}
+          </p>
+          <h2 style={{ textAlign: 'center', fontSize: 14, margin: '10px 0 2px' }}>
+            LAPORAN TRANSAKSI LENGKAP
+          </h2>
+          <p style={{ textAlign: 'center', fontSize: 11, margin: 0 }}>
+            Periode: {periodLabel} • Dicetak: {reportGeneratedAt} • Oleh: {user.name}
+          </p>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10, marginTop: 10 }}>
+            <thead>
+              <tr>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'left' }}>No. Nota</th>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'left' }}>Waktu</th>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'left' }}>Kasir</th>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'left' }}>Item</th>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'left' }}>Bayar</th>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'right' }}>Total</th>
+                <th style={{ border: '1px solid #000', padding: 4, textAlign: 'left' }}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredTransactions.map((tx) => (
+                <tr key={tx.id}>
+                  <td style={{ border: '1px solid #000', padding: 4 }}>{tx.invoiceNumber}</td>
+                  <td style={{ border: '1px solid #000', padding: 4 }}>{formatTimeShort(tx.createdAt)}</td>
+                  <td style={{ border: '1px solid #000', padding: 4 }}>{tx.createdByName || '-'}</td>
+                  <td style={{ border: '1px solid #000', padding: 4 }}>
+                    {tx.items.map((it) => `${it.itemNameSnapshot} x${it.quantity}`).join(', ')}
+                  </td>
+                  <td style={{ border: '1px solid #000', padding: 4 }}>{tx.paymentMethod.toUpperCase()}</td>
+                  <td style={{ border: '1px solid #000', padding: 4, textAlign: 'right' }}>
+                    {formatRupiah(tx.totalAmount)}
+                  </td>
+                  <td style={{ border: '1px solid #000', padding: 4 }}>
+                    {tx.status === 'cancelled' ? `DIBATALKAN (${tx.cancelReason || '-'})` : 'LUNAS'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ marginTop: 12, fontSize: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: 320, marginLeft: 'auto' }}>
+              <strong>Lunas (Tunai):</strong>
+              <span>{formatRupiah(reportTotalCash)}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: 320, marginLeft: 'auto' }}>
+              <strong>Lunas (QRIS):</strong>
+              <span>{formatRupiah(reportTotalQris)}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: 320, marginLeft: 'auto', borderTop: '2px solid #000', paddingTop: 4 }}>
+              <strong>TOTAL PENJUALAN:</strong>
+              <span>{formatRupiah(reportTotalPaid)}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: 320, marginLeft: 'auto', color: '#DC2626' }}>
+              <strong>Nota Dibatalkan:</strong>
+              <span>{cancelledReportTx.length} nota</span>
+            </div>
+          </div>
+          <p style={{ textAlign: 'center', fontSize: 10, marginTop: 20, color: '#475569' }}>
+            Dokumen ini dihasilkan otomatis oleh sistem Warung Mak Enot.
+          </p>
+        </div>
       </div>
     </IdleTimeoutProvider>
   );
