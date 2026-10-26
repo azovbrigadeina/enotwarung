@@ -270,3 +270,66 @@ Selalu buat **backup JSON** sebelum menghapus data.
 - [ ] Uji cetak: Bluetooth (RPP02N) dan browser print.
 - [ ] Uji alur shift penuh: buka → transaksi → ajukan → konfirmasi.
 - [ ] Pastikan hanya Chrome/Edge (Web Bluetooth).
+
+---
+
+## 11. Backup & Restore Firestore
+
+Firestore **tidak punya tombol "download database"** di console. Ada 3 cara:
+
+### A. Script bawaan repo (dipakai sehari-hari, gratis, Spark-friendly)
+
+```bash
+# 1) Pastikan kredensial service account ada
+gcloud iam service-accounts keys create /tmp/opencode/sa.json \
+  --iam-account=render-warung-runtime@enot-warung.iam.gserviceaccount.com \
+  --project=enot-warung
+
+# 2) Jalankan backup (source code + seluruh Firestore)
+./scripts/backup.sh
+
+# hasil: ~/Documents/Backup-Enot/backup-<timestamp>/
+#   ├── firestore.json   (semua koleksi, kecuali sessions)
+#   └── source.tar.gz    (kode aplikasi)
+```
+
+Restore (hati-hati, minta konfirmasi "YA"):
+
+```bash
+# merge: timpa dokumen dengan ID sama, sisanya tetap
+node scripts/restore-firestore.mjs /tmp/opencode/sa.json <backup.json>
+
+# wipe: kosongkan koleksi dulu, lalu pulihkan (untuk rollback penuh)
+node scripts/restore-firestore.mjs /tmp/opencode/sa.json <backup.json> --wipe
+```
+
+Koleksi yang diekspor: `users, categories, menu_items, daily_books,
+transactions, transaction_items, cash_movements, audit_logs, store_settings,
+system_meta`. `sessions` sengaja dilewati (data sementara).
+
+### B. Firebase CLI (manual, cepat)
+
+```bash
+firebase firestore:export gs://...     # butuh Cloud Storage + Blaze
+firebase firestore:import gs://...     # restore dari bucket
+```
+Tidak tersedia di Spark plan karena butuh Cloud Storage/billing.
+
+### C. Google Cloud Console (tanpa script)
+
+Firestore → **Import/Export** → Export. Sama-sama butuh Cloud Storage dan
+billing. Untuk Spark, gunakan cara A.
+
+### Rekomendasi jadwal
+
+| Frekuensi | Isi |
+|---|---|
+| Harian (setelah tutup shift terakhir) | `./scripts/backup.sh` |
+| Mingguan | salin folder `Backup-Enot` ke flashdisk / cloud pribadi |
+| Sebelum perubahan besar / deploy berisiko | backup manual + catat commit hash |
+
+### Catatan keamanan
+
+- `source.tar.gz` berisi `.env.local` (AUTH_SECRET) → jangan dibagikan.
+- `firestore.json` berisi hash PIN dan data keuangan → perlakukan sebagai rahasia.
+- Script men-set permission folder `700` dan file `600` otomatis.
