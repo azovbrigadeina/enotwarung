@@ -36,7 +36,8 @@ import type {
   IngredientQty,
   RecipeEntry,
 } from '@/domain/ingredient-math';
-import { computeIngredientUsage, mergeIngredientQty } from '@/domain/ingredient-math';
+import { computeIngredientUsage, mergeIngredientQty, usageFromPaidTransactions, calculateIngredientReconciliation } from '@/domain/ingredient-math';
+import type { IngredientReconRow } from '@/domain/ingredient-math';
 
 export type { RecipeEntry } from '@/domain/ingredient-math';
 export type { IngredientQty } from '@/domain/ingredient-math';
@@ -1033,10 +1034,14 @@ export async function submitCloseDailyBook(
     actualCashCounted: number;
     actualQrisCounted: number;
     closingNotes?: string;
+    actualClosingIngredients?: IngredientQty[];
   }
 ): Promise<DailyBookRecord> {
   assertInt(input.actualCashCounted, 'Uang tunai dihitung');
   assertInt(input.actualQrisCounted, 'Uang QRIS dihitung');
+  for (const entry of input.actualClosingIngredients ?? []) {
+    assertInt(entry.qty, `Stok fisik bahan ${entry.ingredientId}`);
+  }
   await ensureSession();
   const books = await listDailyBooks();
   const book = books.find((b) => b.id === input.bookId);
@@ -1084,6 +1089,9 @@ export async function submitCloseDailyBook(
     totalExpenseAmount: recon.totalExpenseAmount,
     netIncomeAmount: recon.netIncomeAmount,
     closingNotes: notes,
+    actualClosingIngredients: mergeIngredientQty(
+      input.actualClosingIngredients ?? []
+    ),
   };
   await saveDailyBook(updated);
   await writeAuditLog(
@@ -1170,6 +1178,7 @@ export async function rejectCloseDailyBook(
     actualQrisCounted: null,
     qrisDifference: null,
     closingNotes: null,
+    actualClosingIngredients: [],
   };
   await saveDailyBook(updated);
   await writeAuditLog(
@@ -1217,6 +1226,7 @@ export async function reopenDailyBook(
     actualQrisCounted: null,
     qrisDifference: null,
     closingNotes: null,
+    actualClosingIngredients: [],
   };
   await saveDailyBook(updated);
   await writeAuditLog(actor, 'REOPEN_BOOK', 'DailyBook', bookId, { status: 'closed' }, {
@@ -1292,7 +1302,25 @@ export async function listTransactions(bookId: string): Promise<TransactionRecor
   return hydrateTransactions(txRecords);
 }
 
-/** Semua transaksi lintas buku harian (untuk filter hari/bulan/tahun). */
+export async function getIngredientReconciliation(bookId: string): Promise<{
+  rows: IngredientReconRow[];
+  opening: IngredientQty[];
+  used: IngredientQty[];
+  actual: IngredientQty[];
+}> {
+  const books = await listDailyBooks();
+  const book = books.find((b) => b.id === bookId);
+  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
+  const txs = await listTransactions(bookId);
+  const used = usageFromPaidTransactions(txs);
+  const rows = calculateIngredientReconciliation({
+    opening: book.openingIngredients ?? [],
+    used,
+    actual: book.actualClosingIngredients ?? [],
+  });
+  return { rows, opening: book.openingIngredients ?? [], used, actual: book.actualClosingIngredients ?? [] };
+}
+
 export async function listAllTransactions(): Promise<TransactionRecord[]> {
   // Batasi 3000 transaksi terbaru: cukup untuk rekap & laporan operasional,
   // menjaga biaya baca Firestore tetap wajar (Spark: 50k read/hari).
