@@ -536,6 +536,11 @@ export default function WarungMakEnotPage() {
   const [mappingChecked, setMappingChecked] = useState<Record<string, boolean>>(
     {}
   );
+  // Snapshot id menu aktif saat bahan dipilih: mapping hanya menyentuh menu
+  // ini, menu yang muncul belakangan tidak pernah kehilangan entry resepnya.
+  const [mappingSnapshotMenuIds, setMappingSnapshotMenuIds] = useState<
+    string[]
+  >([]);
   const [ingredientFeedback, setIngredientFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -1850,6 +1855,7 @@ export default function WarungMakEnotPage() {
     const key = ing.name.trim().toLowerCase();
     const nextChecked: Record<string, boolean> = {};
     const nextDraft: Record<string, string> = {};
+    const nextSnapshot: string[] = [];
     for (const m of allMenu) {
       if (!m.isActive) continue;
       const entry = m.recipe?.find((r) => r.ingredientId === ing.id);
@@ -1857,9 +1863,11 @@ export default function WarungMakEnotPage() {
       // nama bahan dicentang awal — owner tetap bisa mengubah.
       nextChecked[m.id] = Boolean(entry) || (key.length > 0 && m.name.toLowerCase().includes(key));
       nextDraft[m.id] = entry ? String(entry.qty) : '1';
+      nextSnapshot.push(m.id);
     }
     setMappingChecked(nextChecked);
     setMappingDraft(nextDraft);
+    setMappingSnapshotMenuIds(nextSnapshot);
   };
 
   const handleSaveIngredient = async (e: React.FormEvent) => {
@@ -1903,8 +1911,12 @@ export default function WarungMakEnotPage() {
       if (!ing) throw new Error('Bahan tidak ditemukan. Muat ulang halaman.');
 
       // Validasi semua qty lebih dulu agar tidak ada penyimpanan parsial.
+      const snapshotIds = new Set(mappingSnapshotMenuIds);
       const changes: Array<{ menuId: string; recipe: ledger.RecipeEntry[] }> = [];
       for (const m of activeMenu) {
+        // Menu yang muncul setelah bahan dipilih (baru / direaktivasi) tidak
+        // ada di snapshot seleksi — skip agar entry resepnya tidak terhapus.
+        if (!snapshotIds.has(m.id)) continue;
         const currentRecipe = m.recipe ?? [];
         const existing = currentRecipe.find((r) => r.ingredientId === ing.id);
         const isChecked = Boolean(mappingChecked[m.id]);
@@ -1953,6 +1965,9 @@ export default function WarungMakEnotPage() {
         type: 'error',
         text: ledger.humanizeError(err),
       });
+      // Bisa jadi sebagian menu sudah tersimpan sebelum gagal — refresh agar
+      // UI tidak menampilkan state resep yang usang.
+      await fetchWarungState();
     } finally {
       setIsLoading(false);
     }
@@ -5668,7 +5683,7 @@ export default function WarungMakEnotPage() {
                                   inputMode="numeric"
                                   enterKeyHint="done"
                                   disabled={!checked}
-                                  value={mappingDraft[m.id] ?? '1'}
+                                  value={formatThousands(mappingDraft[m.id] ?? '1')}
                                   onChange={(e) =>
                                     setMappingDraft((prev) => ({
                                       ...prev,
