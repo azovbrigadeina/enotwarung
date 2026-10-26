@@ -14,6 +14,7 @@ import {
   query,
   runTransaction,
   setDoc,
+  updateDoc,
   where,
   limit as fsLimit,
 } from 'firebase/firestore';
@@ -548,7 +549,10 @@ export async function saveIngredient(
     throw new ClientLedgerError('Nama bahan wajib diisi.');
   }
   await ensureSession();
-  await setDoc(doc(getFs(), 'ingredients', ingredient.id), withSes(ingredient));
+  await setDoc(
+    doc(getFs(), 'ingredients', ingredient.id),
+    withSes({ ...ingredient, name: ingredient.name.trim() })
+  );
 }
 
 export async function saveMenuRecipe(
@@ -576,7 +580,7 @@ export async function saveMenuRecipe(
       throw new ClientLedgerError(`Bahan ${entry.ingredientId} tidak ditemukan.`);
     }
   }
-  await setDoc(menuRef, withSes({ ...menu, recipe }));
+  await updateDoc(menuRef, withSes({ recipe }));
   await writeAuditLog(
     actor,
     'SAVE_MENU_RECIPE',
