@@ -54,6 +54,7 @@ interface MenuItem {
   salePrice: number;
   sortOrder: number;
   isActive: boolean;
+  recipe?: ledger.RecipeEntry[];
 }
 
 type DailyBook = {
@@ -522,6 +523,24 @@ export default function WarungMakEnotPage() {
     text: string;
   } | null>(null);
 
+  // Owner Kelola Bahan Baku & Mapping Resep state
+  const [ingredients, setIngredients] = useState<ledger.IngredientRecord[]>([]);
+  const [ingredientForm, setIngredientForm] = useState<{
+    name: string;
+    unit: ledger.IngredientRecord['unit'];
+  }>({ name: '', unit: 'pcs' });
+  const [mappingIngredientId, setMappingIngredientId] = useState<string | null>(
+    null
+  );
+  const [mappingDraft, setMappingDraft] = useState<Record<string, string>>({});
+  const [mappingChecked, setMappingChecked] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [ingredientFeedback, setIngredientFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   // Owner Store QRIS Upload & Role User Management state
   const [qrisMerchantInput, setQrisMerchantInput] = useState<string>('WARUNG MAK ENOT');
   const [storeAddressInput, setStoreAddressInput] =
@@ -710,11 +729,12 @@ export default function WarungMakEnotPage() {
     ) => {
       const currentUser = userOverride !== undefined ? userOverride : userRef.current;
       try {
-        const [settings, cats, menu, books] = await Promise.all([
+        const [settings, cats, menu, books, ings] = await Promise.all([
           ledger.getStoreSettings(),
           ledger.listCategories(),
           ledger.listMenuItems(),
           ledger.listDailyBooks(),
+          ledger.listIngredients(),
         ]);
 
         if (isLoggingOutRef.current) {
@@ -740,6 +760,7 @@ export default function WarungMakEnotPage() {
         setCategories(cats);
         setActiveMenu(menu.filter((m) => m.isActive));
         setAllMenu(menu);
+        setIngredients(ings);
         setUsersList([]); // diisi terpisah utk owner
         setCurrentBook(null);
         setTransactions([]);
@@ -1328,6 +1349,24 @@ export default function WarungMakEnotPage() {
     });
   }, [allMenu, menuCatalogSearch, menuCatalogCategory, menuCatalogStatus]);
 
+  // Daftar bahan aktif (tab Kelola Bahan Baku).
+  const activeIngredients = useMemo(
+    () => ingredients.filter((i) => i.isActive),
+    [ingredients]
+  );
+
+  // Indikator cakupan resep: menu aktif yang sudah punya minimal satu bahan.
+  const mappedMenuCount = useMemo(
+    () => activeMenu.filter((m) => (m.recipe?.length ?? 0) > 0).length,
+    [activeMenu]
+  );
+
+  // Bahan yang sedang dipilih untuk mapping.
+  const mappingIngredient = useMemo(
+    () => ingredients.find((i) => i.id === mappingIngredientId) ?? null,
+    [ingredients, mappingIngredientId]
+  );
+
   // Apakah shift aktif dipegang oleh user yang login (owner selalu boleh).
   const isShiftHolder = useMemo(() => {
     if (!user || !currentBook) return false;
@@ -1801,6 +1840,121 @@ export default function WarungMakEnotPage() {
         type: 'error',
         text: ledger.humanizeError(err),
       });
+    }
+  };
+
+  // Kelola Bahan Baku & Mapping Handlers (owner)
+  const selectIngredientForMapping = (ing: ledger.IngredientRecord) => {
+    setMappingIngredientId(ing.id);
+    setIngredientFeedback(null);
+    const key = ing.name.trim().toLowerCase();
+    const nextChecked: Record<string, boolean> = {};
+    const nextDraft: Record<string, string> = {};
+    for (const m of allMenu) {
+      if (!m.isActive) continue;
+      const entry = m.recipe?.find((r) => r.ingredientId === ing.id);
+      // Saran otomatis: menu yang sudah dipetakan atau namanya mengandung
+      // nama bahan dicentang awal — owner tetap bisa mengubah.
+      nextChecked[m.id] = Boolean(entry) || (key.length > 0 && m.name.toLowerCase().includes(key));
+      nextDraft[m.id] = entry ? String(entry.qty) : '1';
+    }
+    setMappingChecked(nextChecked);
+    setMappingDraft(nextDraft);
+  };
+
+  const handleSaveIngredient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+    setIsLoading(true);
+    setIngredientFeedback(null);
+    try {
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const name = ingredientForm.name.trim();
+      await ledger.saveIngredient(user, {
+        id: crypto.randomUUID(),
+        name,
+        unit: ingredientForm.unit,
+        isActive: true,
+        sortOrder: ingredients.length + 1,
+      });
+      setIngredientForm((prev) => ({ ...prev, name: '' }));
+      setIngredientFeedback({
+        type: 'success',
+        text: `Bahan "${name}" berhasil disimpan. Pilih tombol "Pilih untuk mapping" untuk memetakan ke menu.`,
+      });
+      await fetchWarungState();
+    } catch (err) {
+      setIngredientFeedback({
+        type: 'error',
+        text: ledger.humanizeError(err),
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSaveMapping = async () => {
+    if (isLoading || !mappingIngredientId) return;
+    setIsLoading(true);
+    setIngredientFeedback(null);
+    try {
+      if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
+      const ing = ingredients.find((i) => i.id === mappingIngredientId);
+      if (!ing) throw new Error('Bahan tidak ditemukan. Muat ulang halaman.');
+
+      // Validasi semua qty lebih dulu agar tidak ada penyimpanan parsial.
+      const changes: Array<{ menuId: string; recipe: ledger.RecipeEntry[] }> = [];
+      for (const m of activeMenu) {
+        const currentRecipe = m.recipe ?? [];
+        const existing = currentRecipe.find((r) => r.ingredientId === ing.id);
+        const isChecked = Boolean(mappingChecked[m.id]);
+        if (isChecked) {
+          const qty = Number(parseDigits(mappingDraft[m.id] ?? '1'));
+          if (!Number.isInteger(qty) || qty <= 0) {
+            throw new Error(
+              `Jumlah bahan untuk menu "${m.name}" harus bilangan bulat lebih dari 0.`
+            );
+          }
+          if (existing && existing.qty === qty) continue;
+          changes.push({
+            menuId: m.id,
+            recipe: [
+              ...currentRecipe.filter((r) => r.ingredientId !== ing.id),
+              { ingredientId: ing.id, qty },
+            ],
+          });
+        } else {
+          if (!existing) continue;
+          changes.push({
+            menuId: m.id,
+            recipe: currentRecipe.filter((r) => r.ingredientId !== ing.id),
+          });
+        }
+      }
+
+      for (const change of changes) {
+        await ledger.saveMenuRecipe(user, change.menuId, change.recipe);
+      }
+
+      setIngredientFeedback(
+        changes.length === 0
+          ? {
+              type: 'success',
+              text: `Tidak ada perubahan mapping untuk bahan "${ing.name}".`,
+            }
+          : {
+              type: 'success',
+              text: `Mapping bahan "${ing.name}" berhasil disimpan untuk ${changes.length} menu.`,
+            }
+      );
+      await fetchWarungState();
+    } catch (err) {
+      setIngredientFeedback({
+        type: 'error',
+        text: ledger.humanizeError(err),
+      });
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -5287,6 +5441,263 @@ export default function WarungMakEnotPage() {
                     </div>
                   ))}
                 </div>
+                )}
+              </section>
+
+              {/* ==============================================================
+                  KELOLA BAHAN BAKU & MAPPING RESEP PER BAHAN
+              ============================================================== */}
+              <section className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-5">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0F172A]">
+                    🧂 Kelola Bahan Baku
+                  </h2>
+                  <p className="text-xs text-[#475569]">
+                    Daftarkan bahan mentah (mis. ayam, beras, teh) beserta
+                    satuannya, lalu pilih bahan untuk dipetakan ke menu.
+                  </p>
+                </div>
+
+                {ingredientFeedback && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-3 text-xs font-bold ${
+                      ingredientFeedback.type === 'success'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
+                        : 'border-red-300 bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {ingredientFeedback.text}
+                  </div>
+                )}
+
+                <form onSubmit={handleSaveIngredient} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="ingredient-form-name"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Nama Bahan Baku *
+                    </label>
+                    <input
+                      id="ingredient-form-name"
+                      type="text"
+                      required
+                      value={ingredientForm.name}
+                      onChange={(e) =>
+                        setIngredientForm((prev) => ({
+                          ...prev,
+                          name: e.target.value,
+                        }))
+                      }
+                      placeholder="Contoh: Ayam Potong"
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-bold text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ingredient-form-unit"
+                      className="mb-1 block text-xs font-bold text-[#0F172A]"
+                    >
+                      Satuan *
+                    </label>
+                    <select
+                      id="ingredient-form-unit"
+                      value={ingredientForm.unit}
+                      onChange={(e) =>
+                        setIngredientForm((prev) => ({
+                          ...prev,
+                          unit: e.target.value as ledger.IngredientRecord['unit'],
+                        }))
+                      }
+                      className="touch-target w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-bold text-[#0F172A]"
+                    >
+                      {(
+                        ['potong', 'gram', 'ml', 'pcs', 'bungkus'] as const
+                      ).map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="touch-target w-full rounded-xl bg-[#16A34A] py-3 text-sm font-extrabold text-white shadow hover:bg-green-700 disabled:opacity-60"
+                  >
+                    ➕ Simpan Bahan
+                  </button>
+                </form>
+
+                <div className="border-t border-[#E2E8F0] pt-4">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-[#0F172A]">
+                      Daftar Bahan Aktif
+                    </p>
+                    <span className="tabular-nums rounded-lg bg-blue-50 px-2 py-0.5 text-[11px] font-extrabold text-[#2563EB]">
+                      {activeIngredients.length} bahan
+                    </span>
+                  </div>
+                  {activeIngredients.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[#E2E8F0] p-4 text-center text-xs font-semibold text-[#475569]">
+                      Belum ada bahan baku. Tambahkan bahan pertama lewat form
+                      di atas.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {activeIngredients.map((ing) => (
+                        <li
+                          key={ing.id}
+                          className={`flex items-center gap-2 rounded-xl border p-2.5 ${
+                            mappingIngredientId === ing.id
+                              ? 'border-2 border-[#2563EB] bg-blue-50/40'
+                              : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-extrabold text-[#0F172A]">
+                              {ing.name}
+                            </p>
+                            <p className="text-[11px] font-semibold text-[#475569]">
+                              Satuan: {ing.unit}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => selectIngredientForMapping(ing)}
+                            className={`touch-target shrink-0 rounded-xl px-3 py-1.5 text-xs font-extrabold shadow-sm ${
+                              mappingIngredientId === ing.id
+                                ? 'border border-[#2563EB] bg-white text-[#2563EB]'
+                                : 'bg-[#2563EB] text-white'
+                            }`}
+                          >
+                            {mappingIngredientId === ing.id
+                              ? '✔ Dipilih'
+                              : 'Pilih untuk mapping'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </section>
+
+              <section className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-7">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-[#0F172A]">
+                      🔗 Mapping Resep per Bahan
+                    </h3>
+                    <p className="text-xs text-[#475569]">
+                      Centang menu yang memakai bahan ini lalu isi jumlah per
+                      porsi (bilangan bulat). Menu yang namanya mengandung nama
+                      bahan otomatis dicentang sebagai saran.
+                    </p>
+                  </div>
+                  <span className="tabular-nums rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-[#16A34A]">
+                    {mappedMenuCount}/{activeMenu.length} menu terpetakan
+                  </span>
+                </div>
+
+                {mappingIngredient ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <p className="text-xs font-extrabold text-[#0F172A]">
+                        Bahan terpilih:{' '}
+                        <span className="text-[#2563EB]">
+                          {mappingIngredient.name}
+                        </span>{' '}
+                        (satuan: {mappingIngredient.unit})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setMappingIngredientId(null)}
+                        className="touch-target rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#475569]"
+                      >
+                        ✕ Tutup
+                      </button>
+                    </div>
+
+                    {activeMenu.length === 0 ? (
+                      <p className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-xs font-semibold text-[#475569]">
+                        Belum ada menu aktif. Tambahkan menu terlebih dahulu di
+                        panel atas.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {activeMenu.map((m) => {
+                          const checked = Boolean(mappingChecked[m.id]);
+                          return (
+                            <div
+                              key={m.id}
+                              className={`flex items-center gap-3 rounded-xl border p-2.5 ${
+                                checked
+                                  ? 'border-[#93C5FD] bg-blue-50/40'
+                                  : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                              }`}
+                            >
+                              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setMappingChecked((prev) => ({
+                                      ...prev,
+                                      [m.id]: e.target.checked,
+                                    }))
+                                  }
+                                  className="h-5 w-5 shrink-0 accent-[#2563EB]"
+                                />
+                                <span className="min-w-0 truncate text-sm font-bold text-[#0F172A]">
+                                  {m.name}
+                                </span>
+                              </label>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <label
+                                  htmlFor={`map-qty-${m.id}`}
+                                  className="text-[11px] font-bold text-[#475569]"
+                                >
+                                  Qty
+                                </label>
+                                <input
+                                  id={`map-qty-${m.id}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  enterKeyHint="done"
+                                  disabled={!checked}
+                                  value={mappingDraft[m.id] ?? '1'}
+                                  onChange={(e) =>
+                                    setMappingDraft((prev) => ({
+                                      ...prev,
+                                      [m.id]: parseDigits(e.target.value),
+                                    }))
+                                  }
+                                  className="touch-target tabular-nums w-16 rounded-xl border border-[#E2E8F0] px-2 py-1.5 text-center text-sm font-extrabold text-[#0F172A] disabled:bg-[#F1F5F9] disabled:text-[#94A3B8]"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleSaveMapping}
+                      disabled={isLoading || activeMenu.length === 0}
+                      className="touch-target w-full rounded-xl bg-[#16A34A] py-3 text-sm font-extrabold text-white shadow hover:bg-green-700 disabled:opacity-60"
+                    >
+                      💾 Simpan Mapping Bahan
+                    </button>
+                  </>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-xs font-semibold text-[#475569]">
+                    Pilih salah satu bahan di panel "Kelola Bahan Baku" untuk
+                    mulai memetakan resep ke menu.
+                  </p>
                 )}
               </section>
             </div>
