@@ -37,12 +37,6 @@ service cloud.firestore {
         || get(/databases/$(database)/documents/sessions/$(sesId())).data.role == 'owner';
     }
 
-    // Tanggal WIB berjalan, ditulis oleh app ke system_meta/wib_today
-    // (app menghitung via Intl Asia/Jakarta saat sesi aktif).
-    function wibToday() {
-      return get(/databases/$(database)/documents/system_meta/wib_today).data.date;
-    }
-
     // ---- Katalog: baca publik, tulis owner-only ----
     match /categories/{catId} {
       allow read: if true;
@@ -130,7 +124,6 @@ service cloud.firestore {
         && request.resource.data.cancelledByUserId == null
         && request.resource.data.cancelReason == null
         && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.status == 'open'
-        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.bookDate == wibToday()
         && isShiftHolder(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId));
       // Pembatalan hanya owner, hanya mengubah field pembatalan + status.
       allow update: if isOwnerSession()
@@ -159,7 +152,6 @@ service cloud.firestore {
         && isMoneyOk(request.resource.data.amount)
         && request.resource.data.amount > 0
         && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.status == 'open'
-        && get(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId)).data.bookDate == wibToday()
         && isShiftHolder(/databases/$(database)/documents/daily_books/$(request.resource.data.dailyBookId));
       allow update, delete: if false;
     }

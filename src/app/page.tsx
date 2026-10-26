@@ -2196,31 +2196,27 @@ export default function WarungMakEnotPage() {
         {/* Peringatan merah: shift hari sebelumnya belum ditutup */}
         {currentBook && ledger.isStaleShift(currentBook) && (
           <div
-            role="alert"
+            role="status"
             className="mx-auto max-w-7xl px-2.5 pt-2 sm:px-4"
           >
-            <div className="rounded-xl border-2 border-[#DC2626] bg-red-50 p-3 shadow-sm">
-              <p className="text-sm font-extrabold text-[#DC2626]">
-                🚨 SHIFT BELUM DITUTUP — {currentBook.bookDate}
-              </p>
-              <p className="mt-1 text-xs font-bold text-[#991B1B]">
-                Shift tanggal {currentBook.bookDate} masih{' '}
+            <div className="rounded-xl border-2 border-[#D97706] bg-amber-50 p-3 shadow-sm">
+              <p className="text-sm font-extrabold text-[#D97706]">
+                ⏰ Shift sejak {currentBook.bookDate} masih{' '}
                 {currentBook.status === 'menunggu_konfirmasi'
                   ? 'menunggu konfirmasi Owner'
-                  : 'terbuka'}{' '}
-                padahal sekarang sudah {ledger.todayInJakarta()} (WIB). Semua
-                transaksi &amp; catatan kas diblokir sampai shift tersebut
-                direkonsiliasi dan ditutup
-                {currentBook.status === 'menunggu_konfirmasi'
-                  ? ' (Owner: konfirmasi tutup).'
-                  : ' (Owner: konfirmasi, atau kasir ajukan tutup lalu Owner konfirmasi).'}
+                  : 'berjalan'}
+              </p>
+              <p className="mt-1 text-xs font-bold text-[#92400E]">
+                Warung buka 24 jam — shift boleh melewati tengah malam, jadi
+                transaksi tetap dilayani. Tutup shift ini saat pergantian kasir
+                agar kas tiap orang terpisah rapi.
               </p>
               <button
                 type="button"
                 onClick={() => setActiveTab('closing')}
-                className="touch-target mt-2 w-full rounded-lg bg-[#DC2626] py-2 text-xs font-extrabold text-white"
+                className="touch-target mt-2 w-full rounded-lg bg-[#D97706] py-2 text-xs font-extrabold text-white"
               >
-                Buka Halaman Tutup Shift Sekarang
+                Ke Halaman Tutup Shift
               </button>
             </div>
           </div>
@@ -3357,6 +3353,15 @@ export default function WarungMakEnotPage() {
                   bisa melayani transaksi baru. Karena aplikasi online, Owner
                   tidak harus berada di warung — cukup buka dari HP.
                 </div>
+
+                <div className="mt-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-[11px] font-semibold leading-relaxed text-[#2563EB]">
+                  🌙 Warung buka 24 jam: shift <strong>boleh melewati tengah
+                  malam</strong>. Tidak ada penutupan atau blokir otomatis saat
+                  tanggal berganti. Tutup shift saat pergantian kasir supaya kas
+                  tiap orang terpisah dan bisa diaudit. Bila shift berjalan lebih
+                  dari sehari, aplikasi menampilkan pengingat kuning — bukan
+                  larangan transaksi.
+                </div>
               </section>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -4370,11 +4375,11 @@ export default function WarungMakEnotPage() {
             <div className="space-y-6">
               {currentBook.bookDate !== ledger.todayInJakarta() && (
                 <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-[#D97706]">
-                  ⚠️ Buku yang ditampilkan bertanggal{' '}
+                  ℹ️ Buku yang ditampilkan bertanggal{' '}
                   {currentBook.bookDate}, bukan hari ini (
                   {ledger.todayInJakarta()}). Angka di bawah adalah data shift
-                  tersebut — tutup shift lama lalu buka shift baru untuk hari
-                  ini.
+                  yang masih berjalan — warung 24 jam boleh melanjutkan shift
+                  ini atau menutupnya saat pergantian kasir.
                 </div>
               )}
 

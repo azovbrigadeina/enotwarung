@@ -314,8 +314,8 @@ export function todayInJakarta(): string {
 
 /**
  * True bila buku/shift berasal dari hari sebelumnya (WIB) dan belum ditutup.
- * Shift seperti ini harus direkonsiliasi & ditutup dulu sebelum transaksi
- * baru diizinkan — mencegah kas tercampur antar hari.
+ * Warung 24 jam: shift sah melewati tengah malam. Dipakai HANYA untuk
+ * peringatan di UI, bukan blokir.
  */
 export function isStaleShift(book: {
   bookDate: string;
@@ -333,15 +333,6 @@ function assertShiftHolder(
   if (book.cashierUserId && book.cashierUserId !== actor.userId) {
     throw new ClientLedgerError(
       `Shift ini dipegang oleh ${book.cashierName || 'kasir lain'}. Anda tidak dapat melakukan transaksi pada shift ini.`
-    );
-  }
-}
-
-/** Lempar error bila shift bukan milik hari ini (WIB). */
-function assertShiftToday(book: { bookDate: string; status: DailyBookStatus }): void {
-  if (isStaleShift(book)) {
-    throw new ClientLedgerError(
-      `Shift tanggal ${book.bookDate} belum ditutup. Tutup & rekonsiliasi shift tersebut terlebih dahulu sebelum transaksi hari ini.`
     );
   }
 }
@@ -724,7 +715,6 @@ export async function recordTransaction(
         : 'Shift ini belum dibuka atau sudah ditutup. Hubungi Owner.'
     );
   }
-  assertShiftToday(book);
   assertShiftHolder(actor, book);
 
   const snapshots = input.items.map((entry) => {
@@ -876,7 +866,6 @@ export async function recordCashMovement(
         : 'Shift ini belum dibuka atau sudah ditutup.'
     );
   }
-  assertShiftToday(book);
   assertShiftHolder(actor, book);
   assertInt(input.amount, 'Nominal kas');
   if (input.amount <= 0) {
