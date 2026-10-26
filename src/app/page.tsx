@@ -924,6 +924,7 @@ export default function WarungMakEnotPage() {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchWarungState();
+        void refreshAllTransactions();
       }, 800);
     }, (err) => {
       // Koneksi realtime terputus (mis. jaringan). Data tetap bisa dimuat
@@ -935,7 +936,7 @@ export default function WarungMakEnotPage() {
       unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toDailyBook]);
+  }, [toDailyBook, refreshAllTransactions]);
 
   // Muat semua transaksi (lintas buku) untuk filter hari/bulan/tahun.
   useEffect(() => {
