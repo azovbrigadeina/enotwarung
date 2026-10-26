@@ -469,6 +469,9 @@ export default function WarungMakEnotPage() {
     ledger.todayInJakarta()
   );
   const [openingCashInput, setOpeningCashInput] = useState<string>('');
+  const [openingIngredientsInput, setOpeningIngredientsInput] = useState<
+    Record<string, string>
+  >({});
   const [newBookCashierId, setNewBookCashierId] = useState<string>('');
   const [newBookShiftLabel, setNewBookShiftLabel] = useState<string>('');
 
@@ -1678,8 +1681,15 @@ export default function WarungMakEnotPage() {
         cashierUserId: cashier.id,
         cashierName: cashier.name,
         shiftLabel: newBookShiftLabel,
+        openingIngredients: Object.entries(openingIngredientsInput)
+          .map(([ingredientId, raw]) => ({
+            ingredientId,
+            qty: Number(parseDigits(raw) || 0),
+          }))
+          .filter((x) => x.qty > 0),
       });
       setOpeningCashInput('');
+      setOpeningIngredientsInput({});
       setNewBookShiftLabel('');
       setClosingFeedback({
         type: 'success',
@@ -2332,6 +2342,53 @@ export default function WarungMakEnotPage() {
       </main>
     );
   }
+
+  // Daftar input stok awal bahan baku untuk form buka shift (Owner).
+  // Null bila tidak ada bahan aktif — blok disembunyikan sepenuhnya.
+  const renderOpeningIngredientsBlock = (idPrefix: string) => {
+    if (activeIngredients.length === 0) return null;
+    return (
+      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+        <p className="text-xs font-bold text-[#475569]">
+          Stok Awal Bahan Baku
+        </p>
+        <p className="mt-1 text-[11px] font-normal text-[#64748B]">
+          Stok fisik bahan saat shift dimulai; dipakai untuk rekap bahan.
+          Kosongkan bila tidak dihitung (dianggap 0).
+        </p>
+        <div className="mt-2 space-y-2">
+          {activeIngredients.map((ing) => (
+            <div key={ing.id} className="flex items-center gap-2">
+              <label
+                htmlFor={`${idPrefix}-ing-${ing.id}`}
+                className="flex-1 text-xs font-bold text-[#0F172A]"
+              >
+                {ing.name}
+                <span className="ml-1 font-normal text-[#64748B]">
+                  ({ing.unit})
+                </span>
+              </label>
+              <input
+                id={`${idPrefix}-ing-${ing.id}`}
+                type="text"
+                inputMode="numeric"
+                enterKeyHint="next"
+                value={formatThousands(openingIngredientsInput[ing.id] ?? '')}
+                onChange={(e) =>
+                  setOpeningIngredientsInput((prev) => ({
+                    ...prev,
+                    [ing.id]: parseDigits(e.target.value),
+                  }))
+                }
+                placeholder="0"
+                className="touch-target tabular-nums w-24 rounded-xl border border-[#E2E8F0] px-2 py-2 text-right text-xs font-bold"
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   // ============================================================================
   // AUTHENTICATED SHELL WITH STRICT ROLE-SEPARATED NAVIGATION
@@ -4058,17 +4115,18 @@ export default function WarungMakEnotPage() {
                       value={formatThousands(openingCashInput)}
                       onChange={(e) =>
                         setOpeningCashInput(parseDigits(e.target.value))
-                      }
+                       }
                       placeholder="0"
                       className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
                     />
                   </div>
                 </div>
+                {renderOpeningIngredientsBlock('new-book')}
                 <button
                   type="submit"
                   className="touch-target w-full rounded-xl bg-[#2563EB] py-3 text-sm font-extrabold text-white"
-                >
-                  🔓 Buka Shift
+                 >
+                   🔓 Buka Shift
                 </button>
                 {closingFeedback && (
                   <div
@@ -4525,17 +4583,18 @@ export default function WarungMakEnotPage() {
                             value={formatThousands(openingCashInput)}
                             onChange={(e) =>
                               setOpeningCashInput(parseDigits(e.target.value))
-                            }
+                             }
                             placeholder="0"
                             className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold"
                           />
                         </div>
                       </div>
+                      {renderOpeningIngredientsBlock('reopen-book')}
                       <button
                         type="submit"
                         className="touch-target w-full rounded-xl bg-[#2563EB] py-2.5 text-xs font-extrabold text-white"
-                      >
-                        🔓 Buka Shift Baru
+                       >
+                         🔓 Buka Shift Baru
                       </button>
                     </form>
 
