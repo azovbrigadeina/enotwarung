@@ -32,9 +32,14 @@ import type {
   CashMovementSource,
   CashMovementType,
 } from '@/domain/accounting-math';
-import type { RecipeEntry } from '@/domain/ingredient-math';
+import type {
+  IngredientQty,
+  RecipeEntry,
+} from '@/domain/ingredient-math';
+import { computeIngredientUsage, mergeIngredientQty } from '@/domain/ingredient-math';
 
 export type { RecipeEntry } from '@/domain/ingredient-math';
+export type { IngredientQty } from '@/domain/ingredient-math';
 
 export interface CategoryRecord {
   id: string;
@@ -93,6 +98,8 @@ export interface DailyBookRecord {
   totalExpenseAmount: number;
   netIncomeAmount: number;
   closingNotes: string | null;
+  openingIngredients: IngredientQty[];
+  actualClosingIngredients: IngredientQty[];
 }
 
 export interface TransactionRecord {
@@ -112,6 +119,7 @@ export interface TransactionRecord {
   cancelledByUserId: string | null;
   cancelReason: string | null;
   items: TransactionItemRecord[];
+  ingredientUsage: IngredientQty[];
 }
 
 export interface TransactionItemRecord {
@@ -613,10 +621,14 @@ export async function openDailyBook(
     cashierUserId: string;
     cashierName: string;
     shiftLabel?: string;
+    openingIngredients?: IngredientQty[];
   }
 ): Promise<DailyBookRecord> {
   assertOwner(actor);
   assertInt(input.openingCashAmount, 'Modal uang kembalian awal');
+  for (const entry of input.openingIngredients ?? []) {
+    assertInt(entry.qty, `Stok awal bahan ${entry.ingredientId}`);
+  }
   await ensureSession();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.bookDate)) {
     throw new ClientLedgerError('Format tanggal buku tidak valid.');
@@ -684,6 +696,8 @@ export async function openDailyBook(
       totalExpenseAmount: 0,
       netIncomeAmount: 0,
       closingNotes: null,
+      openingIngredients: mergeIngredientQty(input.openingIngredients ?? []),
+      actualClosingIngredients: [],
     };
     tx.set(doc(getFs(), 'daily_books', book.id), withSes(book));
     return book;
@@ -809,6 +823,13 @@ export async function recordTransaction(
   );
   const payment = calculatePaymentChange(totalAmount, input.paidAmount, input.paymentMethod);
 
+  const recipeByMenu = new Map(
+    snapshots.map((s) => [s.menuItemId, menu.find((m) => m.id === s.menuItemId)?.recipe ?? []])
+  );
+  const ingredientUsage = computeIngredientUsage(
+    snapshots.map((s) => ({ recipe: recipeByMenu.get(s.menuItemId), quantity: s.quantity }))
+  );
+
   const txId = doc(collection(getFs(), 'transactions')).id;
   const now = Date.now();
   const items: TransactionItemRecord[] = snapshots.map((snap, idx) => ({
@@ -838,6 +859,7 @@ export async function recordTransaction(
     cancelledByUserId: null,
     cancelReason: null,
     items,
+    ingredientUsage,
   };
 
   const updatedBook = await runTransaction(getFs(), async (tx) => {
