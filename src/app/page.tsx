@@ -942,6 +942,28 @@ export default function WarungMakEnotPage() {
     void refreshAllTransactions();
   }, [refreshAllTransactions]);
 
+  // Angka hari berjalan (WIB) GABUNGAN semua shift — untuk kartu dashboard owner.
+  const todayCombined = useMemo(() => {
+    const today = ledger.todayInJakarta();
+    const inDay = (iso: string) =>
+      new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' }) ===
+      today;
+    const paid = allTransactions.filter((t) => t.status === 'paid' && inDay(t.createdAt));
+    const revenue = paid.reduce((acc, t) => acc + t.totalAmount, 0);
+    const cash = paid
+      .filter((t) => t.paymentMethod === 'cash')
+      .reduce((acc, t) => acc + t.totalAmount, 0);
+    const qris = paid
+      .filter((t) => t.paymentMethod === 'qris')
+      .reduce((acc, t) => acc + t.totalAmount, 0);
+    const portion = paid.reduce(
+      (acc, t) => acc + t.items.reduce((a, it) => a + it.quantity, 0),
+      0
+    );
+    const shiftIds = new Set(paid.map((t) => t.dailyBookId));
+    return { revenue, cash, qris, portion, shiftCount: shiftIds.size };
+  }, [allTransactions]);
+
   // Statistik all-time untuk kartu Owner di tab Transaksi.
   const allTimeStats = useMemo(() => {
     const paid = allTransactions.filter((t) => t.status === 'paid');
@@ -4396,56 +4418,163 @@ export default function WarungMakEnotPage() {
                 </div>
               )}
 
-              {/* Summary Financial Cards */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
-                  <p className="text-xs font-bold uppercase text-[#475569]">
-                    Penjualan Shift ({currentBook.bookDate})
-                  </p>
-                  <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#0F172A]">
-                    {formatRupiah(currentBook.totalSalesAmount)}
-                  </p>
-                  <p className="mt-1 text-xs text-[#475569]">
-                    Total omzet transaksi lunas
-                  </p>
+              {/* ===== Kartu A: HARI INI (semua shift) ===== */}
+              <section className="rounded-2xl border-2 border-[#2563EB] bg-blue-50/40 p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#2563EB]">
+                      📅 Hari Ini — Semua Shift
+                    </h3>
+                    <p className="text-[11px] font-semibold text-[#475569]">
+                      {ledger.todayInJakarta()} (WIB) • {todayCombined.shiftCount}{' '}
+                      shift mencatat penjualan
+                    </p>
+                  </div>
+                  <span className="tabular-nums rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#2563EB]">
+                    {todayCombined.portion} porsi terjual
+                  </span>
                 </div>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <div className="rounded-xl bg-white p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#475569]">
+                      Penjualan Hari Ini
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#0F172A]">
+                      {formatRupiah(todayCombined.revenue)}
+                    </p>
+                    <p className="tabular-nums text-[10px] font-bold text-[#475569]">
+                      Tunai {formatRupiah(todayCombined.cash)} • QRIS{' '}
+                      {formatRupiah(todayCombined.qris)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#DC2626]">
+                      Beban Hari Ini
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#DC2626]">
+                      {formatRupiah(
+                        allCashMovements
+                          .filter(
+                            (m) =>
+                              isExpenseMovement(m) &&
+                              new Date(m.createdAt).toLocaleDateString('sv-SE', {
+                                timeZone: 'Asia/Jakarta',
+                              }) === ledger.todayInJakarta()
+                          )
+                          .reduce((acc, m) => acc + m.amount, 0)
+                      )}
+                    </p>
+                    <p className="text-[10px] font-bold text-[#475569]">
+                      Belanja bahan & operasional
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#16A34A]">
+                      Laba Hari Ini
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#16A34A]">
+                      {formatRupiah(
+                        todayCombined.revenue -
+                          allCashMovements
+                            .filter(
+                              (m) =>
+                                isExpenseMovement(m) &&
+                                new Date(m.createdAt).toLocaleDateString('sv-SE', {
+                                  timeZone: 'Asia/Jakarta',
+                                }) === ledger.todayInJakarta()
+                            )
+                            .reduce((acc, m) => acc + m.amount, 0)
+                      )}
+                    </p>
+                    <p className="text-[10px] font-bold text-[#475569]">
+                      Penjualan − beban
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#D97706]">
+                      Nota Hari Ini
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#0F172A]">
+                      {
+                        allTransactions.filter(
+                          (t) =>
+                            t.status === 'paid' &&
+                            new Date(t.createdAt).toLocaleDateString('sv-SE', {
+                              timeZone: 'Asia/Jakarta',
+                            }) === ledger.todayInJakarta()
+                        ).length
+                      }
+                    </p>
+                    <p className="text-[10px] font-bold text-[#475569]">
+                      Transaksi lunas
+                    </p>
+                  </div>
+                </div>
+              </section>
 
-                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
-                  <p className="text-xs font-bold uppercase text-[#2563EB]">
-                    Saldo Laci & QRIS
-                  </p>
-                  <p className="tabular-nums mt-1 text-lg font-extrabold text-[#0F172A]">
-                    Cash: {formatRupiah(currentBook.expectedCashAmount)}
-                  </p>
-                  <p className="tabular-nums text-xs font-bold text-[#D97706]">
-                    QRIS: {formatRupiah(currentBook.expectedQrisAmount)}
-                  </p>
+              {/* ===== Kartu B: SHIFT AKTIF ===== */}
+              <section className="rounded-2xl border-2 border-[#0F172A] bg-white p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#0F172A]">
+                      🧾 Shift Aktif — {currentBook.shiftLabel}
+                    </h3>
+                    <p className="text-[11px] font-semibold text-[#475569]">
+                      Kasir {currentBook.cashierName || '—'} •{' '}
+                      {currentBook.bookDate} • status{' '}
+                      {currentBook.status === 'open'
+                        ? 'berjalan'
+                        : currentBook.status === 'menunggu_konfirmasi'
+                          ? 'menunggu konfirmasi'
+                          : 'ditutup'}
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-[#F1F5F9] px-2.5 py-1 text-[10px] font-extrabold uppercase text-[#475569]">
+                    Hanya shift ini
+                  </span>
                 </div>
-
-                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
-                  <p className="text-xs font-bold uppercase text-[#DC2626]">
-                    Kas Keluar (Belanja Harian)
-                  </p>
-                  <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#DC2626]">
-                    {formatRupiah(currentBook.totalExpenseAmount)}
-                  </p>
-                  <p className="mt-1 text-xs text-[#475569]">
-                    Total beban: belanja bahan, operasional & lainnya
-                  </p>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <div className="rounded-xl bg-[#F8FAFC] p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#475569]">
+                      Penjualan Shift
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#0F172A]">
+                      {formatRupiah(currentBook.totalSalesAmount)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#F8FAFC] p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#2563EB]">
+                      Uang di Laci
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#0F172A]">
+                      {formatRupiah(currentBook.expectedCashAmount)}
+                    </p>
+                    <p className="tabular-nums text-[10px] font-bold text-[#D97706]">
+                      QRIS {formatRupiah(currentBook.expectedQrisAmount)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#F8FAFC] p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#DC2626]">
+                      Beban Shift
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#DC2626]">
+                      {formatRupiah(currentBook.totalExpenseAmount)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50 p-3">
+                    <p className="text-[10px] font-extrabold uppercase text-[#16A34A]">
+                      Laba Shift
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xl font-extrabold text-[#16A34A]">
+                      {formatRupiah(currentBook.netIncomeAmount)}
+                    </p>
+                  </div>
                 </div>
-
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-sm">
-                  <p className="text-xs font-bold uppercase text-[#16A34A]">
-                    Laba Bersih (Keuntungan)
-                  </p>
-                  <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#16A34A]">
-                    {formatRupiah(currentBook.netIncomeAmount)}
-                  </p>
-                  <p className="mt-1 text-xs text-[#475569]">
-                    Penjualan dikurangi belanja harian
-                  </p>
-                </div>
-              </div>
+                <p className="mt-2 text-[10px] font-semibold text-[#475569]">
+                  Angka ini <strong>hanya untuk shift yang sedang berjalan</strong>.
+                  Untuk total seluruh shift hari ini, lihat kartu biru di atas.
+                </p>
+              </section>
 
               {/* Prominent Table: Rekap Penjualan per Menu & Kategori */}
               <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
@@ -4454,8 +4583,8 @@ export default function WarungMakEnotPage() {
                     Rekap Penjualan per Menu & Kategori
                   </h2>
                   <p className="text-xs text-[#475569]">
-                    Rincian porsi yang terjual beserta nilai Rupiah. Gunakan
-                    filter untuk melihat rekap hari, bulan, atau tahun tertentu.
+                    Mencakup <strong>semua shift</strong> pada periode terpilih
+                    (bukan hanya shift aktif). Default: hari ini.
                   </p>
                 </div>
 
