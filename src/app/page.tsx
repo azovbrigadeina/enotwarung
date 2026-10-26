@@ -1082,6 +1082,7 @@ export default function WarungMakEnotPage() {
         categoryName: string;
         quantitySold: number;
         totalRevenue: number;
+        cashiers: Map<string, number>;
       }
     >();
     for (const tx of allTransactions) {
@@ -1099,13 +1100,25 @@ export default function WarungMakEnotPage() {
             categoryName: it.categoryNameSnapshot,
             quantitySold: it.quantity,
             totalRevenue: it.lineTotal,
+            cashiers: new Map(),
           });
         }
+        const entry = map.get(it.menuItemId)!;
+        const cashier = tx.createdByName || '—';
+        entry.cashiers.set(
+          cashier,
+          (entry.cashiers.get(cashier) ?? 0) + it.quantity
+        );
       }
     }
-    return Array.from(map.values()).sort(
-      (a, b) => b.totalRevenue - a.totalRevenue
-    );
+    return Array.from(map.values())
+      .map((r) => ({
+        ...r,
+        cashierList: Array.from(r.cashiers.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([name, qty]) => ({ name, qty })),
+      }))
+      .sort((a, b) => b.totalRevenue - a.totalRevenue);
   }, [allTransactions, salesReportFilter]);
 
   const preserveDraftCartToSessionStorage = useCallback(() => {
@@ -4691,6 +4704,9 @@ export default function WarungMakEnotPage() {
                           <th className="py-2.5 px-3 text-right">
                             Jumlah Terjual (Porsi)
                           </th>
+                          <th className="py-2.5 px-3">
+                            Kasir yang Mencatat
+                          </th>
                           <th className="py-2.5 pl-3 text-right">
                             Total Pendapatan (Rupiah)
                           </th>
@@ -4707,8 +4723,17 @@ export default function WarungMakEnotPage() {
                                 {row.categoryName}
                               </span>
                             </td>
-                            <td className="tabular-nums py-3 px-3 text-right font-extrabold text-[#2563EB]">
-                              {row.quantitySold} porsi
+                            <td className="py-3 px-3">
+                              <div className="flex flex-wrap gap-1">
+                                {row.cashierList.map((c) => (
+                                  <span
+                                    key={c.name}
+                                    className="tabular-nums rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-[#0F172A]"
+                                  >
+                                    {c.name} · {c.qty}
+                                  </span>
+                                ))}
+                              </div>
                             </td>
                             <td className="tabular-nums py-3 pl-3 text-right font-extrabold text-[#16A34A]">
                               {formatRupiah(row.totalRevenue)}
