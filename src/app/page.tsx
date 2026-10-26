@@ -4723,6 +4723,9 @@ export default function WarungMakEnotPage() {
                                 {row.categoryName}
                               </span>
                             </td>
+                            <td className="tabular-nums py-3 px-3 text-right font-extrabold text-[#2563EB]">
+                              {row.quantitySold} porsi
+                            </td>
                             <td className="py-3 px-3">
                               <div className="flex flex-wrap gap-1">
                                 {row.cashierList.map((c) => (
