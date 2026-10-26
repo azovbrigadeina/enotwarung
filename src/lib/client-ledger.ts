@@ -31,6 +31,9 @@ import type {
   CashMovementSource,
   CashMovementType,
 } from '@/domain/accounting-math';
+import type { RecipeEntry } from '@/domain/ingredient-math';
+
+export type { RecipeEntry } from '@/domain/ingredient-math';
 
 export interface CategoryRecord {
   id: string;
@@ -47,6 +50,15 @@ export interface MenuItemRecord {
   salePrice: number;
   sortOrder: number;
   isActive: boolean;
+  recipe?: RecipeEntry[];
+}
+
+export interface IngredientRecord {
+  id: string;
+  name: string;
+  unit: 'potong' | 'gram' | 'ml' | 'pcs' | 'bungkus';
+  isActive: boolean;
+  sortOrder: number;
 }
 
 export type DailyBookStatus =
@@ -518,6 +530,61 @@ export async function saveMenuItem(
   }
   await ensureSession();
   await setDoc(doc(getFs(), 'menu_items', item.id), withSes(item));
+}
+
+export async function listIngredients(): Promise<IngredientRecord[]> {
+  const snap = await getDocs(collection(getFs(), 'ingredients'));
+  return snap.docs
+    .map((d) => ({ ...(d.data() as IngredientRecord), id: d.id }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export async function saveIngredient(
+  actor: SessionUser,
+  ingredient: IngredientRecord
+): Promise<void> {
+  assertOwner(actor);
+  if (!ingredient.name.trim()) {
+    throw new ClientLedgerError('Nama bahan wajib diisi.');
+  }
+  await ensureSession();
+  await setDoc(doc(getFs(), 'ingredients', ingredient.id), withSes(ingredient));
+}
+
+export async function saveMenuRecipe(
+  actor: SessionUser,
+  menuItemId: string,
+  recipe: RecipeEntry[]
+): Promise<void> {
+  assertOwner(actor);
+  await ensureSession();
+  const menuRef = doc(getFs(), 'menu_items', menuItemId);
+  const menuSnap = await getDoc(menuRef);
+  if (!menuSnap.exists()) {
+    throw new ClientLedgerError('Menu tidak ditemukan.');
+  }
+  const menu = menuSnap.data() as MenuItemRecord;
+  for (const entry of recipe) {
+    if (!Number.isInteger(entry.qty) || entry.qty <= 0) {
+      throw new ClientLedgerError('Jumlah bahan harus bilangan bulat lebih dari 0.');
+    }
+  }
+  const ingredients = await listIngredients();
+  const knownIds = new Set(ingredients.map((i) => i.id));
+  for (const entry of recipe) {
+    if (!knownIds.has(entry.ingredientId)) {
+      throw new ClientLedgerError(`Bahan ${entry.ingredientId} tidak ditemukan.`);
+    }
+  }
+  await setDoc(menuRef, withSes({ ...menu, recipe }));
+  await writeAuditLog(
+    actor,
+    'SAVE_MENU_RECIPE',
+    'MenuItem',
+    menuItemId,
+    menu.recipe ?? [],
+    recipe
+  );
 }
 
 // ---------- Buku harian ----------

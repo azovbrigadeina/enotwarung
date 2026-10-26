@@ -43,6 +43,11 @@ service cloud.firestore {
       allow create, update: if isOwnerSession();
       allow delete: if isOwnerSession();
     }
+    match /ingredients/{ingredientId} {
+      allow read: if true;
+      allow create, update: if isOwnerSession();
+      allow delete: if false;
+    }
     match /menu_items/{itemId} {
       allow read: if true;
       allow create, update: if isOwnerSession()
