@@ -9,6 +9,7 @@ import * as ledger from '@/lib/client-ledger';
 import { APP_VERSION } from '@/app/version';
 import { isExpenseMovement } from '@/domain/accounting-math';
 import type { SessionUser } from '@/lib/client-ledger';
+import type { IngredientReconRow } from '@/domain/ingredient-math';
 import {
   buildFoodIllustrationDataUri,
   WARUNG_ICON_PRESETS,
@@ -496,6 +497,13 @@ export default function WarungMakEnotPage() {
   const [actualCashInput, setActualCashInput] = useState<string>('');
   const [actualQrisInput, setActualQrisInput] = useState<string>('');
   const [closingNotesInput, setClosingNotesInput] = useState<string>('');
+  // Hitungan fisik bahan saat tutup shift: ingredientId -> qty string mentah
+  const [actualIngredientsInput, setActualIngredientsInput] = useState<
+    Record<string, string>
+  >({});
+  const [ingredientRecon, setIngredientRecon] = useState<IngredientReconRow[]>(
+    []
+  );
   const [reopenReasonInput, setReopenReasonInput] = useState<string>('');
   const [rejectCloseReasonInput, setRejectCloseReasonInput] = useState<string>('');
   // Shift yang diajukan kasir & menunggu konfirmasi owner (untuk badge/notif)
@@ -774,6 +782,7 @@ export default function WarungMakEnotPage() {
         setTransactions([]);
         setCashMovements([]);
         setMenuSalesReport([]);
+        setIngredientRecon([]);
         setAuditLogs([]);
 
         const activeOpen = books.find(
@@ -803,11 +812,17 @@ export default function WarungMakEnotPage() {
               ? String(book.actualQrisCounted)
               : ''
           );
+          // Hitungan fisik bahan juga ikut kosong saat pengajuan ditolak
+          // (kembali ke open), konsisten dengan perilaku input kas di atas.
+          if (book.status !== 'closed') {
+            setActualIngredientsInput({});
+          }
 
-          const [txs, movements, salesReport] = await Promise.all([
+          const [txs, movements, salesReport, recon] = await Promise.all([
             ledger.listTransactions(book.id),
             ledger.listCashMovements(book.id),
             ledger.getMenuSalesReport(book.id),
+            ledger.getIngredientReconciliation(book.id),
           ]);
           setTransactions(txs.map(mapTransaction).reverse());
           setCashMovements(
@@ -827,6 +842,7 @@ export default function WarungMakEnotPage() {
               .reverse()
           );
           setMenuSalesReport(salesReport);
+          setIngredientRecon(recon.rows);
         }
 
         if (currentUser?.role === 'owner') {
@@ -1595,12 +1611,22 @@ export default function WarungMakEnotPage() {
         actualCashCounted: parsedActualCash,
         actualQrisCounted: parsedActualQris,
         closingNotes: closingNotesInput,
+        actualClosingIngredients: Object.entries(actualIngredientsInput)
+          .filter(([ingredientId]) =>
+            ingredientRecon.some((row) => row.ingredientId === ingredientId)
+          )
+          .map(([ingredientId, raw]) => ({
+            ingredientId,
+            qty: Number(parseDigits(raw) || 0),
+          }))
+          .filter((x) => x.qty > 0),
       });
       closeBookDialogRef.current?.close();
       setClosingFeedback({
         type: 'success',
         text: `Pengajuan tutup shift ${currentBook.bookDate} terkirim. Shift terkunci — menunggu konfirmasi Owner.`,
       });
+      setActualIngredientsInput({});
       await Promise.all([fetchWarungState(), refreshAllTransactions()]);
     } catch (err) {
       closeBookDialogRef.current?.close();
@@ -4167,8 +4193,8 @@ export default function WarungMakEnotPage() {
                       Tutup Shift ({currentBook.bookDate} · {currentBook.shiftLabel})
                     </h2>
                     <p className="text-xs text-[#475569]">
-                      Kasir: {currentBook.cashierName || '—'} — 3 langkah: hitung
-                      tunai → cek QRIS → ajukan.
+                      Kasir: {currentBook.cashierName || '—'} — 4 langkah: hitung
+                      tunai → cek QRIS → hitung bahan → ajukan.
                     </p>
                   </div>
                   <span
@@ -4362,14 +4388,105 @@ export default function WarungMakEnotPage() {
                       </div>
                     </div>
 
-                    {/* Langkah 3: Catatan + ajukan */}
+                    {/* Langkah 3: Hitung fisik bahan (opsional) */}
+                    {ingredientRecon.length > 0 && (
+                      <div className="rounded-2xl border-2 border-[#E2E8F0] bg-white p-4">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <p className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A]">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#475569] text-xs font-extrabold text-white">
+                              3
+                            </span>
+                            Hitung Sisa Bahan
+                          </p>
+                          <span className="text-[11px] font-bold text-[#475569]">
+                            Isi fisik bila dihitung
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {ingredientRecon.map((row) => {
+                            const raw =
+                              actualIngredientsInput[row.ingredientId] ?? '';
+                            const filled = raw.trim() !== '';
+                            const physical = Number(parseDigits(raw) || 0);
+                            const diff = physical - row.expected;
+                            const ing = ingredients.find(
+                              (i) => i.id === row.ingredientId
+                            );
+                            return (
+                              <div
+                                key={row.ingredientId}
+                                className={`rounded-xl border p-2.5 ${
+                                  !filled
+                                    ? 'border-[#E2E8F0] bg-white'
+                                    : diff === 0
+                                      ? 'border-[#16A34A] bg-emerald-50/50'
+                                      : 'border-[#D97706] bg-amber-50/50'
+                                }`}
+                              >
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                  <p className="text-xs font-extrabold text-[#0F172A]">
+                                    {ing?.name ?? row.ingredientId}
+                                    <span className="ml-1 font-bold text-[#475569]">
+                                      ({ing?.unit ?? '—'})
+                                    </span>
+                                  </p>
+                                  <span className="tabular-nums text-[11px] font-bold text-[#475569]">
+                                    Seharusnya {row.expected}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    id={`actual-ingredient-${row.ingredientId}`}
+                                    type="text"
+                                    inputMode="numeric"
+                                    enterKeyHint="done"
+                                    disabled={currentBook.status !== 'open'}
+                                    value={formatThousands(raw)}
+                                    onChange={(e) =>
+                                      setActualIngredientsInput((prev) => ({
+                                        ...prev,
+                                        [row.ingredientId]: parseDigits(
+                                          e.target.value
+                                        ),
+                                      }))
+                                    }
+                                    placeholder="Fisik"
+                                    aria-label={`Fisik ${ing?.name ?? row.ingredientId}`}
+                                    className="touch-target tabular-nums w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm font-extrabold text-[#0F172A]"
+                                  />
+                                  {filled && (
+                                    <span
+                                      className={`tabular-nums shrink-0 rounded-lg px-2.5 py-1 text-xs font-extrabold ${
+                                        diff === 0
+                                          ? 'bg-emerald-100 text-[#16A34A]'
+                                          : diff < 0
+                                            ? 'bg-red-100 text-[#DC2626]'
+                                            : 'bg-amber-100 text-[#D97706]'
+                                      }`}
+                                    >
+                                      {diff === 0
+                                        ? '✓ Pas'
+                                        : diff < 0
+                                          ? `Kurang ${Math.abs(diff)}`
+                                          : `Lebih +${diff}`}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Langkah 4: Catatan + ajukan */}
                     {hasLiveDiscrepancy && (
                       <div className="rounded-2xl border-2 border-[#DC2626] bg-red-50/50 p-4">
                         <label
                           htmlFor="closing-notes-input"
                           className="mb-1 block text-sm font-extrabold text-[#DC2626]"
                         >
-                          3 · Jelaskan Selisih (WAJIB) *
+                          4 · Jelaskan Selisih (WAJIB) *
                         </label>
                         <textarea
                           id="closing-notes-input"
@@ -4409,7 +4526,106 @@ export default function WarungMakEnotPage() {
                 ) : (
                   <div className="rounded-2xl border border-slate-300 bg-slate-50 p-4 text-center text-xs font-extrabold text-[#475569]">
                     🔒 Shift ini sudah ditutup dan terkunci. Hasil rekonsiliasi
-                    tersimpan di atas.
+                    tersimpan di tabel di bawah.
+                  </div>
+                )}
+
+                {/* Tabel rekonsiliasi bahan: live saat shift berjalan, final
+                    saat shift sudah ditutup (nilai dari actualClosingIngredients). */}
+                {ingredientRecon.length > 0 && (
+                  <div className="space-y-2 rounded-2xl border border-[#E2E8F0] bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-extrabold text-[#0F172A]">
+                        Rekonsiliasi Bahan
+                      </h3>
+                      <span className="text-[11px] font-bold text-[#475569]">
+                        {currentBook.status === 'closed'
+                          ? 'Nilai final tersimpan'
+                          : 'Live dari transaksi & hitungan fisik'}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="tabular-nums w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] text-[11px] font-extrabold text-[#475569]">
+                            <th className="py-1.5 pr-2">Bahan</th>
+                            <th className="py-1.5 pr-2 text-right">Awal</th>
+                            <th className="py-1.5 pr-2 text-right">Terpakai</th>
+                            <th className="py-1.5 pr-2 text-right">
+                              Seharusnya
+                            </th>
+                            <th className="py-1.5 pr-2 text-right">Fisik</th>
+                            <th className="py-1.5 text-right">Selisih</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ingredientRecon.map((row) => {
+                            const raw =
+                              actualIngredientsInput[row.ingredientId] ?? '';
+                            const filled = raw.trim() !== '';
+                            const ing = ingredients.find(
+                              (i) => i.id === row.ingredientId
+                            );
+                            // Buku yang sudah diajukan/ditutup memakai angka
+                            // tersimpan; qty 0 berarti bahan tidak dihitung.
+                            const physical =
+                              currentBook.status !== 'open'
+                                ? row.actual > 0
+                                  ? row.actual
+                                  : null
+                                : filled
+                                  ? Number(parseDigits(raw) || 0)
+                                  : null;
+                            const diff =
+                              physical == null ? null : physical - row.expected;
+                            return (
+                              <tr
+                                key={row.ingredientId}
+                                className="border-b border-[#F1F5F9] font-bold text-[#0F172A]"
+                              >
+                                <td className="py-1.5 pr-2">
+                                  {ing?.name ?? row.ingredientId}{' '}
+                                  <span className="text-[#475569]">
+                                    ({ing?.unit ?? '—'})
+                                  </span>
+                                </td>
+                                <td className="py-1.5 pr-2 text-right">
+                                  {row.opening}
+                                </td>
+                                <td className="py-1.5 pr-2 text-right">
+                                  {row.used}
+                                </td>
+                                <td className="py-1.5 pr-2 text-right">
+                                  {row.expected}
+                                </td>
+                                <td className="py-1.5 pr-2 text-right">
+                                  {physical == null ? '—' : physical}
+                                </td>
+                                <td
+                                  className={`py-1.5 text-right ${
+                                    diff == null
+                                      ? 'text-[#475569]'
+                                      : diff === 0
+                                        ? 'text-[#16A34A]'
+                                        : diff < 0
+                                          ? 'text-[#DC2626]'
+                                          : 'text-[#D97706]'
+                                  }`}
+                                >
+                                  {diff == null
+                                    ? '—'
+                                    : diff === 0
+                                      ? 'Pas'
+                                      : diff < 0
+                                        ? `Kurang ${Math.abs(diff)}`
+                                        : `Lebih +${diff}`}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </section>
