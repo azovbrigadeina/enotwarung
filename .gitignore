@@ -10,6 +10,9 @@ AGENTS.md
 next-env.d.ts
 .firebase/
 
+# Artefak build (jangan di-commit): version.ts ditulis prebuild saat build.
+src/app/version.ts
+
 # Production export Firestore (migration/); jangan commit.
 migration/
 
