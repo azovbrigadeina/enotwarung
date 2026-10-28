@@ -902,6 +902,23 @@ export default function WarungMakEnotPage() {
     };
   }, [user, activeTab]);
 
+  // Gulir ke bagian panduan bahan bila dibuka lewat tautan "Cara membaca
+  // tabel ini" dari tab Tutup Buku. Pindah tab di aplikasi ini hanya mengubah
+  // state React, jadi browser tidak melompat ke anchor dengan sendirinya;
+  // tautan menyetel window.location.hash lebih dulu, lalu efek ini menggulir
+  // setelah bagian panduan selesai ter-mount.
+  // Kuncinya activeTab, bukan window.location.hash: hash yang sama tidak
+  // memicu efek lagi, sedangkan menekan tautan kedua kali selalu mengubah
+  // activeTab (Tutup Buku → Panduan) sehingga efek ikut jalan lagi.
+  // Murni DOM — tidak menyentuh data/Firestore.
+  useEffect(() => {
+    if (activeTab !== 'guide') return;
+    if (window.location.hash !== '#panduan-bahan') return;
+    document
+      .getElementById('panduan-bahan')
+      ?.scrollIntoView({ block: 'start' });
+  }, [activeTab]);
+
   // Pembaruan otomatis: bandingkan buildId halaman dengan server tiap 2 menit.
   // Bila beda (ada deploy baru), tandai; kasir/owner disarankan menekan Keluar
   // (yang memuat ulang dari jaringan) atau manual refresh.
@@ -4718,6 +4735,17 @@ export default function WarungMakEnotPage() {
                       </div>
                     </div>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.location.hash = 'panduan-bahan';
+                        setActiveTab('guide');
+                      }}
+                      className="text-[11px] font-extrabold text-[#2563EB] underline"
+                    >
+                      ❓ Cara membaca tabel ini
+                    </button>
+
                     {/* Langkah 3: Hitung fisik bahan (opsional) */}
                     {ingredientRecon.length > 0 && (
                       <div className="rounded-2xl border-2 border-[#E2E8F0] bg-white p-4">
@@ -4859,6 +4887,17 @@ export default function WarungMakEnotPage() {
                     tersimpan di tabel di bawah.
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.hash = 'panduan-bahan';
+                    setActiveTab('guide');
+                  }}
+                  className="text-[11px] font-extrabold text-[#2563EB] underline"
+                >
+                  ❓ Cara membaca tabel ini
+                </button>
 
                 {/* Tabel rekonsiliasi bahan: live saat shift berjalan, final
                     saat shift sudah ditutup (nilai dari actualClosingIngredients). */}
