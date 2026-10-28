@@ -147,7 +147,10 @@ bukan kerugian uang, tapi hitungan jadi tidak bisa dipercaya.
 
 ### Kartu 2 — Alur lengkap 4 langkah (kartu bernomor seperti Alur Shift)
 
-1. **Owner daftarkan bahan** — tab Kelola Bahan Baku, isi nama + satuan.
+1. **Owner daftarkan bahan** — tab 🍽️ **Menu & Harga** → panel 🧂 **Kelola Bahan Baku**,
+   isi nama + satuan. (Kelola Bahan Baku bukan tab tersendiri; ia panel di dalam
+   tab Menu & Harga. Panduan wajib menyebut keduanya supaya Owner tidak mencari
+   tab yang tidak ada.)
 2. **Owner petakan ke menu** — pilih satu bahan, centang menu yang memakainya,
    isi jumlah per porsi, simpan.
 3. **Owner isi stok awal saat buka shift** — hitungan fisik bahan di dapur,
