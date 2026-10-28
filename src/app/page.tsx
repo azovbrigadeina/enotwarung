@@ -1612,14 +1612,15 @@ export default function WarungMakEnotPage() {
         actualQrisCounted: parsedActualQris,
         closingNotes: closingNotesInput,
         actualClosingIngredients: Object.entries(actualIngredientsInput)
-          .filter(([ingredientId]) =>
-            ingredientRecon.some((row) => row.ingredientId === ingredientId)
+          .filter(
+            ([ingredientId, raw]) =>
+              ingredientRecon.some((row) => row.ingredientId === ingredientId) &&
+              parseDigits(raw) !== ''
           )
           .map(([ingredientId, raw]) => ({
             ingredientId,
             qty: Number(parseDigits(raw) || 0),
-          }))
-          .filter((x) => x.qty > 0),
+          })),
       });
       closeBookDialogRef.current?.close();
       setClosingFeedback({
@@ -4567,10 +4568,11 @@ export default function WarungMakEnotPage() {
                               (i) => i.id === row.ingredientId
                             );
                             // Buku yang sudah diajukan/ditutup memakai angka
-                            // tersimpan; qty 0 berarti bahan tidak dihitung.
+                            // tersimpan; counted=false berarti bahan memang
+                            // tidak dihitung (bukan berarti 0).
                             const physical =
                               currentBook.status !== 'open'
-                                ? row.actual > 0
+                                ? row.counted
                                   ? row.actual
                                   : null
                                 : filled
