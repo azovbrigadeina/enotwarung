@@ -36,7 +36,7 @@ import type {
   IngredientQty,
   RecipeEntry,
 } from '@/domain/ingredient-math';
-import { computeIngredientUsage, mergeIngredientQty, usageFromPaidTransactions, calculateIngredientReconciliation } from '@/domain/ingredient-math';
+import { computeIngredientUsage, mergeIngredientCounts, mergeIngredientQty, usageFromPaidTransactions, calculateIngredientReconciliation } from '@/domain/ingredient-math';
 import type { IngredientReconRow } from '@/domain/ingredient-math';
 
 export type { RecipeEntry } from '@/domain/ingredient-math';
@@ -1089,7 +1089,7 @@ export async function submitCloseDailyBook(
     totalExpenseAmount: recon.totalExpenseAmount,
     netIncomeAmount: recon.netIncomeAmount,
     closingNotes: notes,
-    actualClosingIngredients: mergeIngredientQty(
+    actualClosingIngredients: mergeIngredientCounts(
       input.actualClosingIngredients ?? []
     ),
   };
