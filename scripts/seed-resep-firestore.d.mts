@@ -21,6 +21,9 @@ export interface FirestoreStateIngredient {
   id: string;
   name: string;
   unit: string;
+  /** Field tidak ada di dokumen = aktif (perilaku app). */
+  isActive: boolean;
+  sortOrder: number;
 }
 
 export interface FirestoreStateMenu {
@@ -67,7 +70,12 @@ export function fromFirestoreValue(value: unknown): PlainFirestoreValue;
 export function readState(token: string, options?: SeedOptions): Promise<FirestoreState>;
 export function getAccessToken(options?: SeedOptions): Promise<string>;
 export function buildPatches(plan: Plan, ingredientIndex: Map<string, string>): FirestorePatch[];
-export function buildRestorePatches(backup: BackupFile, state: FirestoreState): FirestorePatch[];
+export function buildRestorePatches(
+  backup: BackupFile,
+  state: FirestoreState,
+  /** Nama berkas backup untuk pesan galat validasi. */
+  source?: string
+): FirestorePatch[];
 export function runApply(options?: SeedOptions): Promise<number>;
 export function runRestore(file: string, options?: SeedOptions): Promise<number>;
 export function formatDryRun(input: {

@@ -7,7 +7,19 @@ const existing = INGREDIENTS.filter((i) => !i.id.startsWith('ing-')).map((i) => 
   id: i.id,
   name: i.key === 'ayamSop' ? 'Ayan Sop' : i.key === 'telur' ? 'Telur' : i.name,
   unit: i.unit,
+  isActive: true,
+  sortOrder: i.sortOrder,
 }));
+
+/** Katalog lengkap & benar: 21 bahan aktif dengan sortOrder 1..21. */
+const fullCatalog = () =>
+  INGREDIENTS.map((i) => ({
+    id: i.id,
+    name: i.name,
+    unit: i.unit,
+    isActive: true,
+    sortOrder: i.sortOrder,
+  }));
 const ayamId = '7431f438-ad85-4c13-83bd-184013495581';
 const telurId = '6cc09838-2f5c-4b94-83e4-01cdb2a00395';
 const bebekId = '5acea753-0e85-408f-8a7a-626a38f9dc96';
@@ -191,6 +203,73 @@ describe('buildPlan — reprice', () => {
   });
 });
 
+describe('buildPlan — bahan bentrok & perlu dirapikan', () => {
+  it('bahan bernama sama dengan ID lain masuk conflict, bukan create', () => {
+    // Owner menambah "Daging" lewat UI (ID buatan aplikasi) sebelum `--apply`.
+    const ownerDaging = {
+      id: 'owner-daging',
+      name: 'Daging',
+      unit: 'potong',
+      isActive: true,
+      sortOrder: 9,
+    };
+    const plan = buildPlan({
+      existingIngredients: [...existing, ownerDaging],
+      menus: [],
+    });
+
+    expect(plan.ingredients.conflict).toEqual([
+      { id: 'owner-daging', name: 'Daging', catalogId: 'ing-daging', catalogName: 'Daging' },
+    ]);
+    // Jangan buat baris kedua "Daging" (itu yang bikin rekon terbelah).
+    expect(plan.ingredients.create.map((i) => i.id)).not.toContain('ing-daging');
+  });
+
+  it('nama yang hanya beda kapitalisasi/spasi juga dianggap bentrok', () => {
+    const plan = buildPlan({
+      existingIngredients: [
+        ...existing,
+        { id: 'owner-kopi', name: 'KOPI  +  GULA', unit: 'gram', isActive: true, sortOrder: 99 },
+      ],
+      menus: [],
+    });
+    expect(plan.ingredients.conflict.map((c) => c.id)).toEqual(['owner-kopi']);
+  });
+
+  it('katalog lengkap & benar → conflict dan misordered kosong', () => {
+    const plan = buildPlan({ existingIngredients: fullCatalog(), menus: [] });
+    expect(plan.ingredients.conflict).toEqual([]);
+    expect(plan.ingredients.misordered).toEqual([]);
+  });
+
+  it('melaporkan bahan katalog yang nonaktif atau sortOrder-nya salah', () => {
+    const state = fullCatalog();
+    // Daging (sortOrder 9) dinonaktifkan & dipindah ke urutan 99.
+    state[8] = { ...state[8], isActive: false, sortOrder: 99 };
+    // Lontong hanya salah urutan.
+    state[10] = { ...state[10], sortOrder: 1 };
+
+    const plan = buildPlan({ existingIngredients: state, menus: [] });
+
+    expect(plan.ingredients.misordered).toEqual([
+      {
+        id: 'ing-daging',
+        name: 'Daging',
+        expectedSortOrder: 9,
+        actualSortOrder: 99,
+        isActive: false,
+      },
+      {
+        id: 'ing-lontong',
+        name: 'Lontong',
+        expectedSortOrder: 11,
+        actualSortOrder: 1,
+        isActive: true,
+      },
+    ]);
+  });
+});
+
 describe('buildPlan — idempotensi penuh', () => {
   it('menerapkan seluruh rencana lalu menghitung ulang menghasilkan nol perubahan', () => {
     const menus: MenuInput[] = [
@@ -216,7 +295,13 @@ describe('buildPlan — idempotensi penuh', () => {
         const renamed = first.ingredients.rename.find((r) => r.id === ing.id);
         return renamed ? { ...ing, name: renamed.to } : ing;
       }),
-      ...first.ingredients.create.map((c) => ({ id: c.id, name: c.name, unit: c.unit })),
+      ...first.ingredients.create.map((c) => ({
+        id: c.id,
+        name: c.name,
+        unit: c.unit,
+        isActive: true,
+        sortOrder: c.sortOrder,
+      })),
     ];
     const applied = menus.map((menu) => {
       let next = { ...menu };
@@ -240,6 +325,8 @@ describe('buildPlan — idempotensi penuh', () => {
     const second = buildPlan({ existingIngredients: ingredients, menus: applied });
     expect(second.ingredients.create).toEqual([]);
     expect(second.ingredients.rename).toEqual([]);
+    expect(second.ingredients.conflict).toEqual([]);
+    expect(second.ingredients.misordered).toEqual([]);
     expect(second.menus.setRecipe).toEqual([]);
     expect(second.menus.clearRecipe).toEqual([]);
     expect(second.menus.deactivate).toEqual([]);

@@ -5,6 +5,14 @@
 // membaca keadaan produksi, menghitung diff, lalu mencetaknya (dry-run) atau
 // menuliskannya lewat PATCH + updateMask sempit (`--apply`).
 //
+// PENTING — ini seed SATU KALI (one-shot), bukan sinkronisasi.
+// `--apply` memperlakukan katalog & aturan resep sebagai kebenaran mutlak:
+// menjalankannya lagi akan MENIMPA resep yang sudah diedit owner di UI,
+// menyetel ulang `Indomi rendang + telur` ke Rp 15.000, dan menonaktifkan
+// ulang menu salah ketik `fdac3984-…` (lihat TYPO_MENU_ID / WRONG_PRICE di
+// recipe-plan.mjs — koreksi satu kali untuk 2026-10-28, bukan kebijakan).
+// Dry-run selalu aman: seluruh panggilan Firestore-nya GET.
+//
 // Pemakaian:
 //   node scripts/seed-resep-firestore.mjs                 # dry-run (default)
 //   node scripts/seed-resep-firestore.mjs --apply         # backup, tulis, verifikasi
@@ -21,7 +29,7 @@
 // `authorized_user`) → tukar refresh_token jadi access token. Token hanya
 // hidup di memori proses ini; tidak pernah ditulis ke disk atau dicetak.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,7 +52,7 @@ const COLLECTIONS = ['ingredients', 'menu_items', 'transaction_items'];
  */
 const READ_MASKS = {
   ingredients: ['name', 'unit', 'isActive', 'sortOrder'],
-  menu_items: ['name', 'salePrice', 'isActive', 'recipe', 'categoryId'],
+  menu_items: ['name', 'salePrice', 'isActive', 'recipe'],
   transaction_items: ['menuItemId'],
 };
 
@@ -254,6 +262,9 @@ export async function readState(token, options = {}) {
     id,
     name: asString(data.name),
     unit: asString(data.unit),
+    // Field tidak ada = bahan lama tanpa isActive → anggap aktif (perilaku app).
+    isActive: data.isActive !== false,
+    sortOrder: asInt(data.sortOrder, 0),
   }));
 
   const menus = docs.menu_items.map(({ id, data }) => ({
@@ -383,8 +394,9 @@ function section(lines, title, entries) {
  * dan supaya jelas tidak ada efek samping.
  *
  * `closingLine: false` menghilangkan baris penutup "Dry-run: 0 tulisan.
- * Jalankan dengan --apply untuk menulis." — dipakai saat mencetak sisa rencana
- * setelah verifikasi `--apply` gagal, karena di sana saran itu menyesatkan.
+ * Jalankan dengan --apply untuk menulis." (beserta peringatan "jalankan sekali
+ * saja" di atasnya) — dipakai saat mencetak sisa rencana setelah verifikasi
+ * `--apply` gagal, karena di sana saran itu menyesatkan.
  */
 export function formatDryRun({
   plan,
@@ -421,6 +433,36 @@ export function formatDryRun({
     `Rename bahan (${plan.ingredients.rename.length}):`,
     plan.ingredients.rename.map((ing) => `~ ${ing.from} → ${ing.to}`)
   );
+
+  // Dua bagian di bawah adalah PERINGATAN, bukan tulisan: `--apply` tidak
+  // membuat baris duplikat dan tidak menulis isActive/sortOrder. Bagian hanya
+  // dicetak bila ada isinya, supaya dry-run bersih tetap terbaca bersih.
+  if (plan.ingredients.conflict.length > 0) {
+    section(
+      lines,
+      `Bentrok nama bahan (${plan.ingredients.conflict.length}):`,
+      plan.ingredients.conflict.map(
+        (entry) =>
+          `! ${entry.name} [${entry.id}] sudah ada dengan nama sama; ` +
+          `katalog ingin ${entry.catalogName} [${entry.catalogId}]`
+      )
+    );
+  }
+
+  if (plan.ingredients.misordered.length > 0) {
+    section(
+      lines,
+      `Bahan perlu dirapikan (${plan.ingredients.misordered.length}):`,
+      plan.ingredients.misordered.map((entry) => {
+        const problems = [];
+        if (!entry.isActive) problems.push('nonaktif');
+        if (entry.actualSortOrder !== entry.expectedSortOrder) {
+          problems.push(`sortOrder ${entry.actualSortOrder} → ${entry.expectedSortOrder}`);
+        }
+        return `! ${entry.name} [${entry.id}] ${problems.join(', ')}`;
+      })
+    );
+  }
 
   section(
     lines,
@@ -460,6 +502,7 @@ export function formatDryRun({
 
   if (closingLine) {
     lines.push('');
+    lines.push('Perhatian: --apply menimpa resep yang sudah diedit owner; jalankan sekali saja.');
     lines.push('Dry-run: 0 tulisan. Jalankan dengan --apply untuk menulis.');
   }
   return lines.join('\n') + '\n';
@@ -647,14 +690,19 @@ function catalogIndex() {
 /**
  * Simpan state mentah SEBELUM perubahan ke `backup/resep-<ISO timestamp>.json`.
  * Berkas ini berisi data produksi — `backup/` di-.gitignore, jangan di-commit.
+ *
+ * Ditulis ke `<file>.tmp` lalu `rename` (atomik): `--apply` tidak boleh
+ * meninggalkan backup setengah jadi yang terlihat sah. Mode 0600 karena isinya
+ * data produksi.
  */
 function writeBackup({ state, projectId, backupDir }) {
   const dir = backupDir ?? DEFAULT_BACKUP_DIR;
   mkdirSync(dir, { recursive: true });
   const createdAt = new Date().toISOString();
   const file = join(dir, `resep-${createdAt}.json`);
+  const tmpFile = `${file}.tmp`;
   writeFileSync(
-    file,
+    tmpFile,
     `${JSON.stringify(
       {
         createdAt,
@@ -666,8 +714,9 @@ function writeBackup({ state, projectId, backupDir }) {
       null,
       2
     )}\n`,
-    'utf8'
+    { encoding: 'utf8', mode: 0o600 }
   );
+  renameSync(tmpFile, file);
   return file;
 }
 
@@ -682,6 +731,28 @@ export async function runApply(options = {}) {
   const token = await getAccessToken(options);
   const state = await readState(token, options);
   const plan = planFor(state);
+
+  // Nama bahan yang sudah ada dengan ID lain = duplikat buatan UI. Menulis
+  // sekarang akan membuat baris kedua bernama sama (rekon terbelah), jadi
+  // berhenti SEBELUM backup & PATCH: tidak ada yang perlu dipulihkan.
+  if (plan.ingredients.conflict.length > 0) {
+    process.stderr.write(
+      `DITOLAK: ${plan.ingredients.conflict.length} bahan sudah ada dengan nama sama ` +
+        'tetapi ID berbeda.\n'
+    );
+    for (const entry of plan.ingredients.conflict) {
+      process.stderr.write(
+        `  - ${entry.name} [${entry.id}] bentrok dengan katalog ` +
+          `${entry.catalogName} [${entry.catalogId}]\n`
+      );
+    }
+    process.stderr.write(
+      'Nonaktifkan atau ganti nama bahan duplikat itu di aplikasi (Kelola Bahan Baku), ' +
+        'lalu jalankan ulang. Tidak ada backup dan tidak ada tulisan.\n'
+    );
+    return 1;
+  }
+
   const patches = buildPatches(plan, catalogIndex());
 
   if (patches.length === 0) {
@@ -759,17 +830,75 @@ function sameRecipe(a, b) {
   );
 }
 
+function backupFieldError(source, where, field, expected) {
+  return new Error(
+    `Berkas backup ${source} tidak valid: field "${field}" pada ${where} harus ${expected}. ` +
+      'Berkas mungkin terpotong atau diedit tangan; perbaiki dulu sebelum --restore.'
+  );
+}
+
+/** Satu bahan di berkas backup: hanya `name` yang dipulihkan, tetapi tipenya wajib benar. */
+function assertBackupIngredient(recorded, source) {
+  const where = `bahan ${asString(recorded?.id, '(tanpa id)')}`;
+  if (typeof recorded?.name !== 'string') {
+    throw backupFieldError(source, where, 'name', 'string');
+  }
+}
+
+/**
+ * Satu menu di berkas backup. Tanpa guard ini, backup yang diedit tangan bisa
+ * menulis `salePrice: "15000"` sebagai stringValue — aplikasi membacanya
+ * sebagai string dan hitungannya rusak.
+ */
+function assertBackupMenu(recorded, source) {
+  const where = `menu ${asString(recorded?.id, '(tanpa id)')}`;
+  if (typeof recorded?.name !== 'string') {
+    throw backupFieldError(source, where, 'name', 'string');
+  }
+  if (typeof recorded.isActive !== 'boolean') {
+    throw backupFieldError(source, where, 'isActive', 'boolean');
+  }
+  if (!Number.isSafeInteger(recorded.salePrice)) {
+    throw backupFieldError(source, where, 'salePrice', 'integer rupiah');
+  }
+  if (recorded.recipe === undefined) return;
+  if (!Array.isArray(recorded.recipe)) {
+    throw backupFieldError(source, where, 'recipe', 'array');
+  }
+  for (const item of recorded.recipe) {
+    if (
+      item === null ||
+      typeof item !== 'object' ||
+      typeof item.ingredientId !== 'string' ||
+      item.ingredientId.length === 0 ||
+      !Number.isSafeInteger(item.qty) ||
+      item.qty <= 0
+    ) {
+      throw backupFieldError(
+        source,
+        where,
+        'recipe',
+        'array berisi { ingredientId: string, qty: integer > 0 }'
+      );
+    }
+  }
+}
+
 /**
  * Patch untuk `--restore`: kembalikan `recipe`, `name`, `isActive`, dan
  * `salePrice` tiap dokumen yang tercatat di backup dan berbeda dari state
  * sekarang. Dokumen yang sudah tidak ada dilewati — skrip ini tidak pernah
  * menghapus dokumen.
+ *
+ * `source` hanya dipakai di pesan galat (nama berkas backup) supaya operator
+ * tahu berkas mana yang harus diperbaiki.
  */
-export function buildRestorePatches(backup, state) {
+export function buildRestorePatches(backup, state, source = '<berkas backup>') {
   const patches = [];
 
   const currentIngredients = new Map((state.existingIngredients ?? []).map((ing) => [ing.id, ing]));
   for (const recorded of backup.existingIngredients ?? []) {
+    assertBackupIngredient(recorded, source);
     const current = currentIngredients.get(recorded.id);
     if (!current || current.name === recorded.name) continue;
     patches.push({
@@ -781,6 +910,7 @@ export function buildRestorePatches(backup, state) {
 
   const currentMenus = new Map((state.menus ?? []).map((menu) => [menu.id, menu]));
   for (const recorded of backup.menus ?? []) {
+    assertBackupMenu(recorded, source);
     const current = currentMenus.get(recorded.id);
     if (!current) continue;
     const updateMask = [];
@@ -871,7 +1001,14 @@ export async function runRestore(file, options = {}) {
     process.stderr.write(`PERINGATAN: ${line}\n`);
   }
 
-  const patches = buildRestorePatches(backup, state);
+  let patches;
+  try {
+    patches = buildRestorePatches(backup, state, file);
+  } catch (error) {
+    // Backup rusak: berhenti sebelum satu pun PATCH dikirim.
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
   if (patches.length === 0) {
     process.stdout.write('Tidak ada yang perlu dipulihkan: state sudah sama dengan backup (0 tulisan).\n');
     return 0;
@@ -889,7 +1026,7 @@ export async function runRestore(file, options = {}) {
   }
 
   const after = await readState(token, options);
-  const remaining = buildRestorePatches(backup, after);
+  const remaining = buildRestorePatches(backup, after, file);
   if (remaining.length > 0) {
     process.stderr.write(
       `Verifikasi restore GAGAL: ${remaining.length} dokumen masih berbeda dari backup:\n` +

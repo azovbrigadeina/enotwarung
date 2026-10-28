@@ -119,11 +119,17 @@ function proteinKeyFor(tokens) {
 
 function eggKeyFor(name, tokens) {
   const has = (word) => tokens.includes(word);
-  if (name.includes('telur bebek') || name.includes('telor bebek') || has('teh')) return 'telurBebek';
   if (name.includes('telur rebus') || name.includes('telor rebus')) return 'telurRebus';
   if (has('lontong')) return 'telurRebus';
   // Nasi gemuk pakai telur rebus, kecuali dadar (telur mentah).
   if (name.includes('nasi gemuk') && !has('dadar')) return 'telurRebus';
+  // Baru setelah telur rebus/lontong/nasi gemuk: menu produksi yang salah
+  // ketik "Teh Telur Bebek" (dan varian "telor bebek") memakai telur bebek.
+  // `name.includes('teh telur')` sengaja sempit — dulu `has('teh')` membuat
+  // SEMUA menu bertema teh (mis. "Teh Telur Rebus") jadi telur bebek.
+  if (name.includes('telur bebek') || name.includes('telor bebek') || name.includes('teh telur')) {
+    return 'telurBebek';
+  }
   return 'telur';
 }
 
@@ -157,7 +163,12 @@ export function recipeFor(menuName) {
   const has = (word) => tokens.includes(word);
 
   // Keputusan owner 2026-10-28: es teh manis, es kopi hitam, es kosong tanpa bahan.
-  if (has('es') && (has('kosong') || name.includes('es teh') || name.includes('kopi hitam'))) {
+  // `!has('manis')` hanya untuk varian ES: "Es Kopi Hitam Manis" yang akan
+  // datang tetap dihitung (10 g kopi + gula), tidak tertelan klausa ini.
+  if (
+    has('es') &&
+    (has('kosong') || name.includes('es teh') || (name.includes('kopi hitam') && !has('manis')))
+  ) {
     return { items: [] };
   }
   // Telur asin sengaja dilewati: tidak ada di daftar 21 bahan owner.
@@ -192,10 +203,18 @@ export function recipeFor(menuName) {
 /** Kunci katalog → ID bahan, supaya item `recipeFor` bisa dipetakan ke ID. */
 const INGREDIENT_ID_BY_KEY = new Map(INGREDIENTS.map((ing) => [ing.key, ing.id]));
 
-/** Menu `Indomi kari + telur` (salah ketik) yang dinonaktifkan tanpa syarat. */
+/**
+ * Menu `Indomi kari + telur` (salah ketik) yang dinonaktifkan tanpa syarat.
+ * Koreksi SATU KALI untuk keadaan produksi 2026-10-28 — bukan kebijakan
+ * permanen. Menjalankan `--apply` lagi akan menonaktifkannya kembali.
+ */
 const TYPO_MENU_ID = 'fdac3984-c819-44c5-9637-6ea9d8115097';
 
-/** Harga salah yang harus diperbaiki: `Indomi rendang + telur` (nama ternormalisasi). */
+/**
+ * Harga salah yang harus diperbaiki: `Indomi rendang + telur` (nama
+ * ternormalisasi). Koreksi SATU KALI untuk 2026-10-28 — bukan kebijakan
+ * permanen; `--apply` berikutnya akan menyetel ulang ke Rp 15.000.
+ */
 const WRONG_PRICE = { name: 'indomi rendang telur', from: 150000, to: 15000 };
 
 /** Pasangan (ingredientId, qty) terurut — pembanding yang tidak peduli urutan. */
@@ -258,14 +277,59 @@ export function buildPlan(input) {
   const salesCount = input?.salesCount ?? {};
 
   const existingById = new Map(existingIngredients.map((ing) => [ing.id, ing]));
+  // Nama ternormalisasi → bahan yang sudah ada. Dipakai untuk mendeteksi
+  // duplikat buatan UI (nama sama, ID berbeda).
+  const existingByName = new Map();
+  for (const ing of existingIngredients) {
+    const key = normalizeMenuName(ing.name);
+    if (!key) continue;
+    if (!existingByName.has(key)) existingByName.set(key, []);
+    existingByName.get(key).push(ing);
+  }
+
   const create = [];
   const rename = [];
+  const conflict = [];
+  const misordered = [];
   for (const ing of INGREDIENTS) {
     const current = existingById.get(ing.id);
     if (!current) {
+      // Jangan buat baris kedua untuk nama yang sudah ada dengan ID lain:
+      // owner bisa menambah bahan lewat UI (ID buatan aplikasi), dan dua baris
+      // dengan nama sama akan memecah rekon. Laporkan, jangan tulis.
+      const duplicates = (existingByName.get(normalizeMenuName(ing.name)) ?? []).filter(
+        (existing) => existing.id !== ing.id
+      );
+      if (duplicates.length > 0) {
+        for (const duplicate of duplicates) {
+          conflict.push({
+            id: duplicate.id,
+            name: duplicate.name,
+            catalogId: ing.id,
+            catalogName: ing.name,
+          });
+        }
+        continue;
+      }
       create.push({ id: ing.id, name: ing.name, unit: ing.unit, sortOrder: ing.sortOrder });
-    } else if (current.name !== ing.name) {
+      continue;
+    }
+
+    if (current.name !== ing.name) {
       rename.push({ id: ing.id, from: current.name, to: ing.name });
+    }
+
+    // Bahan nonaktif hilang dari rekon (konsumsinya jadi tak terlihat) dan
+    // sortOrder yang salah menyulitkan owner. Hanya dilaporkan — `--apply`
+    // tidak menulis isActive/sortOrder untuk bahan yang sudah ada.
+    if (!current.isActive || current.sortOrder !== ing.sortOrder) {
+      misordered.push({
+        id: ing.id,
+        name: current.name,
+        expectedSortOrder: ing.sortOrder,
+        actualSortOrder: current.sortOrder,
+        isActive: current.isActive,
+      });
     }
   }
 
@@ -310,7 +374,7 @@ export function buildPlan(input) {
   }
 
   return {
-    ingredients: { create, rename },
+    ingredients: { create, rename, conflict, misordered },
     menus: { setRecipe, clearRecipe, deactivate, reprice },
     pendingFlavor,
   };

@@ -29,7 +29,7 @@ export function recipeFor(menuName: string): RecipePlan;
 export interface PlanIngredientCreate {
   id: string;
   name: string;
-  unit: string;
+  unit: IngredientUnit;
   sortOrder: number;
 }
 
@@ -37,6 +37,25 @@ export interface PlanIngredientRename {
   id: string;
   from: string;
   to: string;
+}
+
+/** Bahan produksi yang namanya sama dengan katalog tetapi ID-nya berbeda. */
+export interface PlanIngredientConflict {
+  /** ID bahan yang sudah ada di produksi (mis. dibuat lewat UI). */
+  id: string;
+  name: string;
+  /** ID katalog yang tidak boleh dibuat karena namanya sudah dipakai. */
+  catalogId: string;
+  catalogName: string;
+}
+
+/** Bahan katalog yang nonaktif atau sortOrder-nya tidak sesuai katalog. */
+export interface PlanIngredientMisordered {
+  id: string;
+  name: string;
+  expectedSortOrder: number;
+  actualSortOrder: number;
+  isActive: boolean;
 }
 
 /** Pasangan bahan + jumlah, sudah memakai ID bahan (bukan kunci katalog). */
@@ -67,6 +86,10 @@ export interface Plan {
   ingredients: {
     create: PlanIngredientCreate[];
     rename: PlanIngredientRename[];
+    /** Bahan bernama sama dengan ID lain — `--apply` menolak menulis. */
+    conflict: PlanIngredientConflict[];
+    /** Bahan yang nonaktif / sortOrder-nya salah — hanya peringatan. */
+    misordered: PlanIngredientMisordered[];
   };
   menus: {
     setRecipe: PlanSetRecipe[];
@@ -78,7 +101,13 @@ export interface Plan {
 }
 
 export interface BuildPlanInput {
-  existingIngredients: Array<{ id: string; name: string; unit: string }>;
+  existingIngredients: Array<{
+    id: string;
+    name: string;
+    unit: string;
+    isActive: boolean;
+    sortOrder: number;
+  }>;
   menus: Array<{
     id: string;
     name: string;

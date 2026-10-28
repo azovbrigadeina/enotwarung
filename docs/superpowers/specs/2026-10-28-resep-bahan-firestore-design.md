@@ -242,3 +242,19 @@ Dry-run produksi disetujui owner, lalu `--apply` dijalankan.
 Backup `backup/resep-<timestamp>.json` dipakai `--restore <file>` untuk
 mengembalikan `recipe`, `name`, `is_active`, dan `sale_price` ke kondisi
 sebelum skrip.
+
+Batas `--restore`:
+
+- **Tidak bisa menghapus** 14 dokumen bahan yang dibuat `--apply`
+  (`ing-*`). Skrip ini tidak punya jalur `DELETE`; dokumen itu dilaporkan
+  sebagai "bahan baru, tidak dihapus (tidak ada di backup)" saat restore
+  berjalan. Menghapusnya harus manual di UI/Firestore.
+- Resep yang di backup masih kosong dipulihkan sebagai `recipe: []`
+  (array kosong), **bukan** dengan menghapus field `recipe` dari dokumen.
+  Aplikasi memperlakukan keduanya sama (tidak ada bahan).
+- Backup divalidasi tipenya per field sebelum satu pun PATCH dikirim
+  (`name` string, `isActive` boolean, `salePrice` integer, `recipe` array
+  `{ ingredientId, qty }`); berkas yang terpotong/diedit tangan ditolak
+  dengan pesan yang menyebut berkas & field-nya.
+- `--restore` memakai `PATCH` + `updateMask` sempit, jadi field lain
+  (`imageUrl`, `_ses`, `sortOrder` menu) tidak tersentuh.

@@ -14,7 +14,7 @@ next-env.d.ts
 migration/
 
 # Backup state sebelum `--apply` (snapshot data produksi); jangan commit.
-backup/
+/backup/
 
 # Artefak superpowers (ledger/plan workspace lokal).
 .superpowers/

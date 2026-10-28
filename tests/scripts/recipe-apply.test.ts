@@ -3,7 +3,7 @@
 // Semua jaringan palsu: `fetchImpl` diinjeksi dan hanya melayani OAuth + satu
 // Firestore in-memory. Tidak ada satu pun panggilan ke Firestore/OAuth
 // sungguhan, jadi tes ini tidak bisa menulis ke produksi.
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,13 @@ const AYAM_SOP_ID = 'c1aab3ee-d3a0-4261-ac38-5c0ce2bfcc13';
 describe('buildPatches', () => {
   it('hanya menulis field yang berubah (updateMask sempit)', () => {
     const plan = buildPlan({
-      existingIngredients: INGREDIENTS.map((i) => ({ id: i.id, name: i.name, unit: i.unit })),
+      existingIngredients: INGREDIENTS.map((i) => ({
+        id: i.id,
+        name: i.name,
+        unit: i.unit,
+        isActive: true,
+        sortOrder: i.sortOrder,
+      })),
       menus: [{ id: 'm1', name: 'Pecel Ayam Nasi Putih', isActive: true, salePrice: 25000 }],
     });
     const [patch] = buildPatches(plan, index);
@@ -40,7 +46,12 @@ describe('buildPatches', () => {
 
   it('patch rename bahan tidak menyentuh field lain', () => {
     const plan = {
-      ingredients: { create: [], rename: [{ id: AYAM_SOP_ID, from: 'Ayan Sop', to: 'Ayam Sop' }] },
+      ingredients: {
+        create: [],
+        rename: [{ id: AYAM_SOP_ID, from: 'Ayan Sop', to: 'Ayam Sop' }],
+        conflict: [],
+        misordered: [],
+      },
       menus: { setRecipe: [], clearRecipe: [], deactivate: [], reprice: [] },
       pendingFlavor: [],
     };
@@ -53,7 +64,7 @@ describe('buildPatches', () => {
 
   it('clearRecipe menulis array kosong', () => {
     const plan = {
-      ingredients: { create: [], rename: [] },
+      ingredients: { create: [], rename: [], conflict: [], misordered: [] },
       menus: {
         setRecipe: [],
         clearRecipe: [{ id: 'm1', name: 'Nasi Goreng Tanpa Telur' }],
@@ -71,6 +82,8 @@ describe('buildPatches', () => {
       ingredients: {
         create: [{ id: 'ing-aqua-600ml', name: 'Aqua 600 ml', unit: 'pcs', sortOrder: 21 }],
         rename: [{ id: AYAM_SOP_ID, from: 'Ayan Sop', to: 'Ayam Sop' }],
+        conflict: [],
+        misordered: [],
       },
       menus: {
         setRecipe: [{ id: 'm1', name: 'Pecel Ayam', items: [{ ingredientId: AYAM_ID, qty: 1 }] }],
@@ -356,6 +369,7 @@ describe('main --apply', () => {
     const calls: Call[] = [];
     let backupsAtFirstPatch: string[] = [];
     let backupMenus: unknown = null;
+    let backupIngredients: unknown = null;
 
     const fetchImpl = makeFetch(db, calls, {
       onPatch: (count) => {
@@ -364,6 +378,7 @@ describe('main --apply', () => {
         if (backupsAtFirstPatch.length === 1) {
           const payload = JSON.parse(readFileSync(join(backupDir, backupsAtFirstPatch[0]), 'utf8'));
           backupMenus = payload.menus;
+          backupIngredients = payload.existingIngredients;
         }
       },
     });
@@ -374,6 +389,8 @@ describe('main --apply', () => {
     // Backup sudah ada (dan lengkap) saat PATCH pertama dikirim.
     expect(backupsAtFirstPatch).toHaveLength(1);
     expect(backupsAtFirstPatch[0]).toMatch(/^resep-.*\.json$/);
+    // Ditulis lewat `<file>.tmp` + rename, dan hanya bisa dibaca owner.
+    expect(statSync(join(backupDir, backupsAtFirstPatch[0])).mode & 0o777).toBe(0o600);
     // Isi backup = state SEBELUM perubahan (menu m1 belum punya resep).
     expect(backupMenus).toEqual([
       {
@@ -384,6 +401,14 @@ describe('main --apply', () => {
         recipe: undefined,
       },
     ]);
+    // isActive/sortOrder ikut tersimpan supaya `--restore` bisa memulihkannya.
+    expect(backupIngredients).toContainEqual({
+      id: AYAM_ID,
+      name: 'Ayam',
+      unit: 'potong',
+      isActive: true,
+      sortOrder: 1,
+    });
   });
 
   it('hanya mengirim field di updateMask dan tidak menyentuh _ses/imageUrl', async () => {
@@ -481,6 +506,30 @@ describe('main --apply', () => {
     expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(0);
     expect(existsSync(backupDir)).toBe(false);
   });
+
+  it('menolak menulis bila ada bahan bernama sama dengan ID lain (tanpa backup/PATCH)', async () => {
+    const db = seedDb();
+    // Owner sudah menambah "Daging" lewat UI; ID-nya buatan aplikasi.
+    db.ingredients = db.ingredients.filter((doc) => doc.id !== 'ing-daging');
+    db.ingredients.push({
+      id: 'owner-daging',
+      fields: {
+        name: str('Daging'),
+        unit: str('potong'),
+        isActive: bool(true),
+        sortOrder: int(9),
+      },
+    });
+    const calls: Call[] = [];
+    const { code, stderr } = await run(['--apply'], options(makeFetch(db, calls)));
+
+    expect(code).toBe(1);
+    expect(stderr).toContain('owner-daging');
+    expect(stderr).toContain('ing-daging');
+    // Tidak ada yang perlu dipulihkan karena tidak ada yang ditulis.
+    expect(existsSync(backupDir)).toBe(false);
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(0);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -493,12 +542,16 @@ describe('buildRestorePatches', () => {
       {
         createdAt: '2026-10-28T00:00:00.000Z',
         projectId: 'enot-warung',
-        existingIngredients: [{ id: AYAM_SOP_ID, name: 'Ayan Sop', unit: 'potong' }],
+        existingIngredients: [
+          { id: AYAM_SOP_ID, name: 'Ayan Sop', unit: 'potong', isActive: true, sortOrder: 7 },
+        ],
         menus: [{ id: 'm1', name: 'Pecel Ayam Nasi Putih', isActive: true, salePrice: 25000 }],
         salesCount: {},
       },
       {
-        existingIngredients: [{ id: AYAM_SOP_ID, name: 'Ayam Sop', unit: 'potong' }],
+        existingIngredients: [
+          { id: AYAM_SOP_ID, name: 'Ayam Sop', unit: 'potong', isActive: true, sortOrder: 7 },
+        ],
         menus: [
           {
             id: 'm1',
@@ -522,6 +575,140 @@ describe('buildRestorePatches', () => {
     expect(patches[1].path).toBe('menu_items/m1');
     expect(patches[1].updateMask).toEqual(['isActive', 'recipe']);
     expect(patches[1].fields).toEqual({ isActive: bool(true), recipe: { arrayValue: {} } });
+  });
+
+  it('menulis balik resep lama yang tidak kosong (arah rollback sungguhan)', () => {
+    const oldRecipe = [{ ingredientId: AYAM_ID, qty: 1 }];
+    const backup = {
+      createdAt: '2026-10-28T00:00:00.000Z',
+      projectId: 'enot-warung',
+      existingIngredients: [
+        { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: true, sortOrder: 1 },
+      ],
+      menus: [
+        {
+          id: 'm1',
+          name: 'Pecel Ayam Nasi Putih',
+          isActive: true,
+          salePrice: 25000,
+          recipe: oldRecipe,
+        },
+      ],
+      salesCount: {},
+    };
+    // Produksi sekarang: nama & resep sudah diubah owner setelah --apply.
+    const current = {
+      existingIngredients: [
+        { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: true, sortOrder: 1 },
+      ],
+      menus: [
+        {
+          id: 'm1',
+          name: 'Pecel Ayam Spesial',
+          isActive: true,
+          salePrice: 25000,
+          recipe: [{ ingredientId: 'ing-telur-rebus', qty: 2 }],
+        },
+      ],
+      salesCount: {},
+    };
+
+    const patches = buildRestorePatches(backup, current);
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].path).toBe('menu_items/m1');
+    expect(patches[0].updateMask).toEqual(['name', 'recipe']);
+    // Resep lama ditulis balik apa adanya, bukan dikosongkan.
+    expect(patches[0].fields.recipe).toEqual({
+      arrayValue: {
+        values: [{ mapValue: { fields: { ingredientId: str(AYAM_ID), qty: int(1) } } }],
+      },
+    });
+
+    // Setelah patch diterapkan, state sama dengan backup → tidak ada sisa.
+    const restored = {
+      ...current,
+      menus: [{ ...current.menus[0], name: 'Pecel Ayam Nasi Putih', recipe: oldRecipe }],
+    };
+    expect(buildRestorePatches(backup, restored)).toEqual([]);
+  });
+});
+
+describe('buildRestorePatches — validasi berkas backup', () => {
+  const backupFile = 'resep-2026-10-28T00-00-00-000Z.json';
+
+  function backupWith(mutate: (menu: Record<string, unknown>) => void) {
+    const menu: Record<string, unknown> = {
+      id: 'm1',
+      name: 'Pecel Ayam Nasi Putih',
+      isActive: true,
+      salePrice: 25000,
+      recipe: [{ ingredientId: AYAM_ID, qty: 1 }],
+    };
+    mutate(menu);
+    return {
+      createdAt: '2026-10-28T00:00:00.000Z',
+      projectId: 'enot-warung',
+      existingIngredients: [
+        { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: true, sortOrder: 1 },
+      ],
+      menus: [menu],
+      salesCount: {},
+    };
+  }
+
+  const state = {
+    existingIngredients: [
+      { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: true, sortOrder: 1 },
+    ],
+    menus: [
+      {
+        id: 'm1',
+        name: 'Pecel Ayam Spesial',
+        isActive: true,
+        salePrice: 25000,
+        recipe: [{ ingredientId: AYAM_ID, qty: 1 }],
+      },
+    ],
+    salesCount: {},
+  };
+
+  const cases: Array<[string, (menu: Record<string, unknown>) => void, RegExp]> = [
+    ['name bukan string', (menu) => (menu.name = 123), /"name"/],
+    ['isActive bukan boolean', (menu) => (menu.isActive = 'true'), /"isActive"/],
+    ['salePrice berupa string', (menu) => (menu.salePrice = '15000'), /"salePrice"/],
+    ['salePrice pecahan', (menu) => (menu.salePrice = 15000.5), /"salePrice"/],
+    ['recipe bukan array', (menu) => (menu.recipe = {}), /"recipe"/],
+    [
+      'recipe tanpa ingredientId string',
+      (menu) => (menu.recipe = [{ qty: 1 }]),
+      /"recipe"/,
+    ],
+    [
+      'recipe qty bukan integer',
+      (menu) => (menu.recipe = [{ ingredientId: AYAM_ID, qty: '1' }]),
+      /"recipe"/,
+    ],
+  ];
+
+  it.each(cases)('menolak backup dengan %s', (_label, mutate, field) => {
+    const backup = backupWith(mutate) as never;
+    let error: Error | undefined;
+    try {
+      buildRestorePatches(backup, state as never, backupFile);
+    } catch (thrown) {
+      error = thrown as Error;
+    }
+    expect(error).toBeInstanceOf(Error);
+    // Pesan menyebut berkas & field supaya operator tahu apa yang harus diperbaiki.
+    expect(error?.message).toContain(backupFile);
+    expect(error?.message).toMatch(field);
+    expect(error?.message).toContain('tidak valid');
+  });
+
+  it('menerima backup tanpa field recipe (menu yang memang tidak beresep)', () => {
+    const backup = backupWith((menu) => delete menu.recipe);
+    expect(() => buildRestorePatches(backup as never, state as never, backupFile)).not.toThrow();
   });
 });
 
@@ -660,13 +847,7 @@ describe('readState — mask.fieldPaths', () => {
     const maskOf = (collection: string) =>
       calls.find((call) => call.url.includes(`/documents/${collection}`))?.readMask ?? [];
 
-    expect(maskOf('menu_items')).toEqual([
-      'name',
-      'salePrice',
-      'isActive',
-      'recipe',
-      'categoryId',
-    ]);
+    expect(maskOf('menu_items')).toEqual(['name', 'salePrice', 'isActive', 'recipe']);
     expect(maskOf('ingredients')).toEqual(['name', 'unit', 'isActive', 'sortOrder']);
     expect(maskOf('transaction_items')).toEqual(['menuItemId']);
     expect(calls.some((call) => call.url.includes('imageUrl'))).toBe(false);

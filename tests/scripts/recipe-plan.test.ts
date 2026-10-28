@@ -13,6 +13,69 @@ describe('INGREDIENTS', () => {
     }
   });
 
+  // Satu-satunya penjaga data yang benar-benar dikirim ke produksi
+  // (`--apply` 2026-10-28): nama, satuan, urutan, dan 7 ID legacy.
+  it('memaku katalog 21 bahan persis seperti yang dikirim ke produksi', () => {
+    expect(INGREDIENTS.map((ing) => ing.name)).toEqual([
+      'Ayam',
+      'Bebek',
+      'Telur Mentah',
+      'Cup Kopi',
+      'Lele',
+      'Nila',
+      'Ayam Sop',
+      'Ayam Kampung',
+      'Daging',
+      'Cup Es',
+      'Lontong',
+      'Kopi + Gula',
+      'Gula Putih',
+      'Kopi Non Gula',
+      'Telur Rebus',
+      'Telur Bebek',
+      'Indomie Goreng',
+      'Indomie Rendang',
+      'Indomie Soto',
+      'Indomie Kari Ayam',
+      'Aqua 600 ml',
+    ]);
+    expect(INGREDIENTS.map((ing) => ing.unit)).toEqual([
+      'potong',
+      'potong',
+      'pcs',
+      'pcs',
+      'potong',
+      'potong',
+      'potong',
+      'potong',
+      'potong',
+      'pcs',
+      'pcs',
+      'gram',
+      'gram',
+      'gram',
+      'pcs',
+      'pcs',
+      'bungkus',
+      'bungkus',
+      'bungkus',
+      'bungkus',
+      'pcs',
+    ]);
+    expect(INGREDIENTS.map((ing) => ing.sortOrder)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+    ]);
+    expect(INGREDIENTS.slice(0, 7).map((ing) => ing.id)).toEqual([
+      '7431f438-ad85-4c13-83bd-184013495581',
+      '5acea753-0e85-408f-8a7a-626a38f9dc96',
+      '6cc09838-2f5c-4b94-83e4-01cdb2a00395',
+      '91eda347-d9f7-4e1b-8966-58fb696df572',
+      'a8b0848e-66a1-46b4-b375-789553a03fa9',
+      'ad4f2648-62e8-48fb-8d25-e26d9a60b02e',
+      'c1aab3ee-d3a0-4261-ac38-5c0ce2bfcc13',
+    ]);
+  });
+
   it('memakai ulang ID bahan lama, bukan membuat duplikat', () => {
     const byKey = Object.fromEntries(INGREDIENTS.map((i) => [i.key, i.id]));
     expect(byKey.ayam).toBe('7431f438-ad85-4c13-83bd-184013495581');
@@ -81,6 +144,16 @@ describe('recipeFor — telur', () => {
     expect(keys('Telur Bebek Mentah')).toEqual(['telurBebekx1']);
     expect(keys('Telur Rebus')).toEqual(['telurRebusx1']);
   });
+
+  it('telur rebus tidak lagi salah jadi telur bebek hanya karena ada kata "teh"', () => {
+    expect(keys('Teh Telur Rebus')).toEqual(['telurRebusx1']);
+    expect(keys('Teh Manis + Telur Rebus')).toEqual(['telurRebusx1']);
+  });
+
+  it('Teh Telur Bebek (salah ketik produksi) tetap telur bebek', () => {
+    expect(keys('Teh Telur Bebek')).toEqual(['telurBebekx1']);
+    expect(keys('Teh Telur Bebek Dobel')).toEqual(['telurBebekx2']);
+  });
 });
 
 describe('recipeFor — minuman & kemasan', () => {
@@ -111,6 +184,14 @@ describe('recipeFor — minuman & kemasan', () => {
     expect(keys('Es Teh Manis')).toEqual([]);
     expect(keys('Es Kopi Hitam + Gula')).toEqual([]);
     expect(keys('Es Kosong')).toEqual([]);
+  });
+
+  it('klausa es kopi hitam tidak menelan kopi hitam manis es yang akan datang', () => {
+    // Keputusan owner: `Es Kopi Hitam` (tanpa gula) = tanpa bahan.
+    expect(keys('Es Kopi Hitam')).toEqual([]);
+    // Varian manis tetap dihitung: 1 gelas = 10 g kopi + gula.
+    expect(keys('Es Kopi Hitam Manis')).toEqual(['kopiGulax10']);
+    expect(keys('Kopi Hitam Manis')).toEqual(['kopiGulax10']);
   });
 
   it('aqua', () => {

@@ -121,6 +121,8 @@ describe('readState', () => {
               restDoc('ingredients', AYAM_ID, {
                 name: { stringValue: 'Ayam' },
                 unit: { stringValue: 'potong' },
+                isActive: { booleanValue: false },
+                sortOrder: { integerValue: '1' },
               }),
             ],
           },
@@ -175,7 +177,12 @@ describe('readState', () => {
 
     const state = await readState('token-uji', { fetchImpl });
 
-    expect(state.existingIngredients).toEqual([{ id: AYAM_ID, name: 'Ayam', unit: 'potong' }]);
+    expect(state.existingIngredients).toEqual([
+      // isActive/sortOrder ikut dibaca: buildPlan butuh keduanya, dan backup
+      // harus bisa memulihkannya. isActive=false sengaja dipakai supaya
+      // terbukti tidak diganti default `true`.
+      { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: false, sortOrder: 1 },
+    ]);
     expect(state.menus).toEqual([
       {
         id: 'm1',
@@ -217,6 +224,8 @@ describe('formatDryRun', () => {
     ingredients: {
       create: [{ id: 'ing-ayam-kampung', name: 'Ayam Kampung', unit: 'potong', sortOrder: 8 }],
       rename: [{ id: 'x', from: 'Telur', to: 'Telur Mentah' }],
+      conflict: [],
+      misordered: [],
     },
     menus: {
       setRecipe: [
@@ -239,8 +248,8 @@ describe('formatDryRun', () => {
   const text = formatDryRun({
     plan,
     existingIngredients: [
-      { id: AYAM_ID, name: 'Ayam', unit: 'potong' },
-      { id: 'y', name: 'Ayan Sop', unit: 'potong' },
+      { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: true, sortOrder: 1 },
+      { id: 'y', name: 'Ayan Sop', unit: 'potong', isActive: true, sortOrder: 7 },
     ],
     menus: [
       { id: 'm1', name: 'Nasi Goreng Ayam', isActive: true, salePrice: 15000 },
@@ -276,17 +285,66 @@ describe('formatDryRun', () => {
   it('mencetak "(tidak ada)" untuk daftar kosong', () => {
     const kosong = formatDryRun({
       plan: {
-        ingredients: { create: [], rename: [] },
+        ingredients: { create: [], rename: [], conflict: [], misordered: [] },
         menus: { setRecipe: [], clearRecipe: [], deactivate: [], reprice: [] },
         pendingFlavor: [],
       },
-      existingIngredients: [{ id: AYAM_ID, name: 'Ayam', unit: 'potong' }],
+      existingIngredients: [
+        { id: AYAM_ID, name: 'Ayam', unit: 'potong', isActive: true, sortOrder: 1 },
+      ],
       menus: [],
     });
     expect(kosong).toContain('(tidak ada)');
     expect(kosong.trimEnd().endsWith('Dry-run: 0 tulisan. Jalankan dengan --apply untuk menulis.')).toBe(
       true
     );
+    // Bahan yang beres tidak boleh memunculkan bagian peringatan.
+    expect(kosong).not.toContain('Bentrok nama bahan');
+    expect(kosong).not.toContain('Bahan perlu dirapikan');
+  });
+
+  it('mengingatkan bahwa --apply sekali jalan, tepat sebelum baris penutup', () => {
+    const lines = text.trimEnd().split('\n');
+    expect(lines[lines.length - 1]).toBe(
+      'Dry-run: 0 tulisan. Jalankan dengan --apply untuk menulis.'
+    );
+    expect(lines[lines.length - 2]).toContain('jalankan sekali saja');
+  });
+
+  it('mencetak bagian peringatan untuk bahan bentrok & perlu dirapikan', () => {
+    const warning = formatDryRun({
+      plan: {
+        ...plan,
+        ingredients: {
+          ...plan.ingredients,
+          conflict: [
+            {
+              id: 'owner-daging',
+              name: 'Daging',
+              catalogId: 'ing-daging',
+              catalogName: 'Daging',
+            },
+          ],
+          misordered: [
+            {
+              id: 'ing-lontong',
+              name: 'Lontong',
+              expectedSortOrder: 11,
+              actualSortOrder: 1,
+              isActive: true,
+            },
+          ],
+        },
+      },
+      existingIngredients: [],
+      menus: [],
+    });
+    expect(warning).toContain('Bentrok nama bahan (1):');
+    expect(warning).toContain('Daging');
+    expect(warning).toContain('owner-daging');
+    expect(warning).toContain('Bahan perlu dirapikan (1):');
+    expect(warning).toContain('Lontong');
+    expect(warning).toContain('11');
   });
 
   it('bisa mencetak rencana tanpa baris penutup dry-run', () => {
@@ -298,6 +356,8 @@ describe('formatDryRun', () => {
     });
     // Dipakai saat verifikasi `--apply` gagal: menyarankan --apply menyesatkan.
     expect(tanpaPenutup).not.toContain('Jalankan dengan --apply');
+    // Peringatan "sekali saja" hanya untuk jalur dry-run.
+    expect(tanpaPenutup).not.toContain('sekali saja');
     // Isi rencana tetap lengkap.
     expect(tanpaPenutup).toContain('Nasi Goreng Ayam');
     expect(tanpaPenutup).toContain('Indomie Rebus');
