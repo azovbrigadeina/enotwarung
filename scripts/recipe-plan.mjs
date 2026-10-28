@@ -178,3 +178,135 @@ export function recipeFor(menuName) {
 
   return { items };
 }
+
+// ---------------------------------------------------------------------------
+// Perencanaan perubahan (diff) — dipakai skrip seed untuk tahu apa yang harus
+// ditulis. Semua fungsi di bawah murni: tidak menyentuh Firestore/berkas.
+// ---------------------------------------------------------------------------
+
+/** Kunci katalog → ID bahan, supaya item `recipeFor` bisa dipetakan ke ID. */
+const INGREDIENT_ID_BY_KEY = new Map(INGREDIENTS.map((ing) => [ing.key, ing.id]));
+
+/** Menu `Indomi kari + telur` (salah ketik) yang dinonaktifkan tanpa syarat. */
+const TYPO_MENU_ID = 'fdac3984-c819-44c5-9637-6ea9d8115097';
+
+/** Harga salah yang harus diperbaiki: `Indomi rendang + telur` (nama ternormalisasi). */
+const WRONG_PRICE = { name: 'indomi rendang telur', from: 150000, to: 15000 };
+
+/** Pasangan (ingredientId, qty) terurut — pembanding yang tidak peduli urutan. */
+function sortedPairs(items) {
+  return items
+    .map((item) => ({ ingredientId: item.ingredientId, qty: item.qty }))
+    .sort((a, b) => {
+      if (a.ingredientId !== b.ingredientId) return a.ingredientId < b.ingredientId ? -1 : 1;
+      return a.qty - b.qty;
+    });
+}
+
+function samePairs(a, b) {
+  if (a.length !== b.length) return false;
+  return a.every((pair, index) => pair.ingredientId === b[index].ingredientId && pair.qty === b[index].qty);
+}
+
+function desiredItems(items) {
+  return items.map((item) => {
+    const ingredientId = INGREDIENT_ID_BY_KEY.get(item.key);
+    if (!ingredientId) throw new Error(`Bahan tidak dikenal di katalog: ${item.key}`);
+    return { ingredientId, qty: item.qty };
+  });
+}
+
+/** Kelompokkan menu aktif dengan nama ternormalisasi sama; sisakan yang terlaris. */
+function duplicateMenus(menus, salesCount) {
+  const groups = new Map();
+  for (const menu of menus) {
+    if (!menu?.isActive) continue;
+    const key = normalizeMenuName(menu.name);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(menu);
+  }
+
+  const deactivate = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const keeper = group.reduce((best, menu) => {
+      const bestSales = salesCount[best.id] ?? 0;
+      const sales = salesCount[menu.id] ?? 0;
+      if (sales !== bestSales) return sales > bestSales ? menu : best;
+      return menu.id < best.id ? menu : best;
+    });
+    for (const menu of group) {
+      if (menu.id !== keeper.id) deactivate.push({ id: menu.id, name: menu.name });
+    }
+  }
+  return deactivate;
+}
+
+/**
+ * Hitung seluruh perubahan yang diperlukan dari keadaan produksi saat ini ke
+ * katalog + aturan resep di atas. Menjalankan ulang rencana yang sudah
+ * diterapkan menghasilkan daftar kosong (idempoten).
+ */
+export function buildPlan(input) {
+  const existingIngredients = input?.existingIngredients ?? [];
+  const menus = input?.menus ?? [];
+  const salesCount = input?.salesCount ?? {};
+
+  const existingById = new Map(existingIngredients.map((ing) => [ing.id, ing]));
+  const create = [];
+  const rename = [];
+  for (const ing of INGREDIENTS) {
+    const current = existingById.get(ing.id);
+    if (!current) {
+      create.push({ id: ing.id, name: ing.name, unit: ing.unit, sortOrder: ing.sortOrder });
+    } else if (current.name !== ing.name) {
+      rename.push({ id: ing.id, from: current.name, to: ing.name });
+    }
+  }
+
+  const setRecipe = [];
+  const clearRecipe = [];
+  const pendingFlavor = [];
+  for (const menu of menus) {
+    if (!menu?.isActive) continue;
+    const recipe = recipeFor(menu.name);
+
+    // Rasa mi belum ditentukan → lapor saja, jangan diberi resep setengah jadi.
+    if (recipe.pending === 'flavor') {
+      if (!pendingFlavor.includes(menu.name)) pendingFlavor.push(menu.name);
+      continue;
+    }
+
+    const current = menu.recipe ?? [];
+    if (recipe.items.length === 0) {
+      // Menu tanpa bahan (es teh, telur asin) hanya dibersihkan bila pernah beresep.
+      if (current.length > 0) clearRecipe.push({ id: menu.id, name: menu.name });
+      continue;
+    }
+
+    const wanted = desiredItems(recipe.items);
+    if (!samePairs(sortedPairs(wanted), sortedPairs(current))) {
+      setRecipe.push({ id: menu.id, name: menu.name, items: wanted });
+    }
+  }
+
+  const deactivate = duplicateMenus(menus, salesCount);
+  for (const menu of menus) {
+    if (!menu?.isActive || menu.id !== TYPO_MENU_ID) continue;
+    if (deactivate.some((entry) => entry.id === menu.id)) continue;
+    deactivate.push({ id: menu.id, name: menu.name });
+  }
+
+  const reprice = [];
+  for (const menu of menus) {
+    if (menu?.salePrice !== WRONG_PRICE.from) continue;
+    if (normalizeMenuName(menu.name) !== WRONG_PRICE.name) continue;
+    reprice.push({ id: menu.id, name: menu.name, from: WRONG_PRICE.from, to: WRONG_PRICE.to });
+  }
+
+  return {
+    ingredients: { create, rename },
+    menus: { setRecipe, clearRecipe, deactivate, reprice },
+    pendingFlavor,
+  };
+}
