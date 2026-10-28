@@ -186,11 +186,12 @@ describe('recipeFor — minuman & kemasan', () => {
     expect(keys('Es Kosong')).toEqual([]);
   });
 
-  it('klausa es kopi hitam tidak menelan kopi hitam manis es yang akan datang', () => {
-    // Keputusan owner: `Es Kopi Hitam` (tanpa gula) = tanpa bahan.
+  it('semua varian es kopi hitam tanpa bahan (keputusan owner)', () => {
+    // Owner: `Es Kopi Hitam + Gula` pun tanpa bahan, jadi varian manis es
+    // sengaja tidak dikecualikan — lebih baik kurang catat (stok tampak
+    // lebih) daripada mengarang aturan yang tidak diminta owner.
     expect(keys('Es Kopi Hitam')).toEqual([]);
-    // Varian manis tetap dihitung: 1 gelas = 10 g kopi + gula.
-    expect(keys('Es Kopi Hitam Manis')).toEqual(['kopiGulax10']);
+    expect(keys('Es Kopi Hitam Manis')).toEqual([]);
     expect(keys('Kopi Hitam Manis')).toEqual(['kopiGulax10']);
   });
 

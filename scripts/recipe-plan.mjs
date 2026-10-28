@@ -163,12 +163,10 @@ export function recipeFor(menuName) {
   const has = (word) => tokens.includes(word);
 
   // Keputusan owner 2026-10-28: es teh manis, es kopi hitam, es kosong tanpa bahan.
-  // `!has('manis')` hanya untuk varian ES: "Es Kopi Hitam Manis" yang akan
-  // datang tetap dihitung (10 g kopi + gula), tidak tertelan klausa ini.
-  if (
-    has('es') &&
-    (has('kosong') || name.includes('es teh') || (name.includes('kopi hitam') && !has('manis')))
-  ) {
+  // Berlaku untuk SEMUA varian es kopi hitam (termasuk yang manis): owner sudah
+  // memutuskan `Es Kopi Hitam + Gula` pun tanpa bahan. Bila nanti owner ingin
+  // varian manis dihitung, ubah di sini — jangan diam-diam menebak.
+  if (has('es') && (has('kosong') || name.includes('es teh') || name.includes('kopi hitam'))) {
     return { items: [] };
   }
   // Telur asin sengaja dilewati: tidak ada di daftar 21 bahan owner.
