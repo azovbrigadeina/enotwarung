@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeIngredientUsage,
   calculateIngredientReconciliation,
+  mergeIngredientCounts,
   mergeIngredientQty,
   usageFromPaidTransactions,
 } from '../../src/domain/ingredient-math';
@@ -42,6 +43,21 @@ describe('mergeIngredientQty', () => {
   });
 });
 
+describe('mergeIngredientCounts', () => {
+  it('menggabung duplikat tetapi mempertahankan qty 0', () => {
+    expect(
+      mergeIngredientCounts([
+        { ingredientId: 'ayam', qty: 2 },
+        { ingredientId: 'ayam', qty: 3 },
+        { ingredientId: 'cup', qty: 0 },
+      ])
+    ).toEqual([
+      { ingredientId: 'ayam', qty: 5 },
+      { ingredientId: 'cup', qty: 0 },
+    ]);
+  });
+});
+
 describe('usageFromPaidTransactions', () => {
   it('mengecualikan nota yang dibatalkan sehingga stok kembali', () => {
     const usage = usageFromPaidTransactions([
@@ -64,7 +80,7 @@ describe('calculateIngredientReconciliation', () => {
       actual: [{ ingredientId: 'ayam', qty: 5 }],
     });
     expect(rows).toEqual([
-      { ingredientId: 'ayam', opening: 30, used: 20, expected: 10, actual: 5, difference: -5 },
+      { ingredientId: 'ayam', opening: 30, used: 20, expected: 10, actual: 5, difference: -5, counted: true },
     ]);
   });
 
@@ -75,7 +91,28 @@ describe('calculateIngredientReconciliation', () => {
       actual: [],
     });
     expect(rows).toEqual([
-      { ingredientId: 'cup', opening: 0, used: 4, expected: -4, actual: 0, difference: 4 },
+      { ingredientId: 'cup', opening: 0, used: 4, expected: -4, actual: 0, difference: 4, counted: false },
+    ]);
+  });
+});
+
+describe('calculateIngredientReconciliation — hitungan fisik 0', () => {
+  it('menandai bahan yang dihitung 0 sebagai counted dan selisihnya minus', () => {
+    const rows = calculateIngredientReconciliation({
+      opening: [{ ingredientId: 'ayam', qty: 10 }],
+      used: [{ ingredientId: 'ayam', qty: 4 }],
+      actual: [{ ingredientId: 'ayam', qty: 0 }],
+    });
+    expect(rows).toEqual([
+      {
+        ingredientId: 'ayam',
+        opening: 10,
+        used: 4,
+        expected: 6,
+        actual: 0,
+        difference: -6,
+        counted: true,
+      },
     ]);
   });
 });

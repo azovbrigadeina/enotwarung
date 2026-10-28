@@ -15,6 +15,7 @@ export interface IngredientReconRow {
   expected: number;
   actual: number;
   difference: number;
+  counted: boolean;
 }
 
 function assertPositiveInteger(value: number): void {
@@ -35,15 +36,24 @@ function sumQty(list: IngredientQty[]): Map<string, number> {
   return totals;
 }
 
-export function mergeIngredientQty(list: IngredientQty[]): IngredientQty[] {
+function mergeQty(list: IngredientQty[], keepZero: boolean): IngredientQty[] {
   const totals = sumQty(list);
   const merged: IngredientQty[] = [];
   for (const [ingredientId, qty] of totals) {
-    if (qty !== 0) {
+    if (keepZero || qty !== 0) {
       merged.push({ ingredientId, qty });
     }
   }
   return sortByIngredientId(merged);
+}
+
+export function mergeIngredientQty(list: IngredientQty[]): IngredientQty[] {
+  return mergeQty(list, false);
+}
+
+/** Gabungkan hitungan fisik; qty 0 dipertahankan (artinya "sudah dihitung, habis"). */
+export function mergeIngredientCounts(list: IngredientQty[]): IngredientQty[] {
+  return mergeQty(list, true);
 }
 
 export function computeIngredientUsage(
@@ -102,6 +112,7 @@ export function calculateIngredientReconciliation(input: {
       expected,
       actual,
       difference: actual - expected,
+      counted: actualMap.has(ingredientId),
     });
   }
   return sortByIngredientId(rows);
