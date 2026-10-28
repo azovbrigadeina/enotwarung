@@ -60,15 +60,37 @@ describe('toFirestoreValue / fromFirestoreValue', () => {
 interface Call {
   url: string;
   method: string;
+  authorization: string;
 }
 
 type Page = { documents: unknown[]; nextPageToken?: string };
 
-/** fetch palsu: satu koleksi boleh punya beberapa halaman (pageToken = indeks). */
+/** `init.headers` bisa Headers / array pasangan / object biasa. */
+function readAuthorization(headers: RequestInit['headers']): string {
+  if (!headers) return '';
+  if (headers instanceof Headers) return headers.get('authorization') ?? '';
+  if (Array.isArray(headers)) {
+    const pair = headers.find(([name]) => name.toLowerCase() === 'authorization');
+    return pair ? pair[1] : '';
+  }
+  const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === 'authorization');
+  return entry ? String(entry[1]) : '';
+}
+
+/**
+ * fetch palsu: satu koleksi boleh punya beberapa halaman (pageToken = indeks).
+ * `init` WAJIB dibaca — method & header dicatat apa adanya, bukan ditebak —
+ * supaya tes benar-benar bisa gagal bila produksi mengirim PATCH atau
+ * melepas bearer token.
+ */
 function fakeFetch(collectionPages: Record<string, Page[]>, calls: Call[]): typeof fetch {
-  return async (input) => {
+  return async (input, init) => {
     const url = new URL(String(input));
-    calls.push({ url: url.toString(), method: 'GET' });
+    calls.push({
+      url: url.toString(),
+      method: String(init?.method ?? 'GET'),
+      authorization: readAuthorization(init?.headers),
+    });
     const collection = url.pathname.split('/').pop() as string;
     const token = url.searchParams.get('pageToken');
     const index = token === null ? 0 : Number(token);
@@ -168,8 +190,17 @@ describe('readState', () => {
     expect(state.salesCount).toEqual({ m1: 2, m9: 1 });
     // Paginasi: 1 halaman ingredients + 2 menu_items + 2 transaction_items.
     expect(calls).toHaveLength(5);
-    expect(calls.every((call) => call.method === 'GET')).toBe(true);
+    // Penjaga "nol tulisan": method dibaca dari `init`, bukan ditebak.
+    expect(calls.map((call) => call.method)).toEqual(['GET', 'GET', 'GET', 'GET', 'GET']);
     expect(calls.every((call) => call.url.includes('pageSize=300'))).toBe(true);
+    // Token sesi benar-benar dilampirkan ke setiap permintaan Firestore.
+    expect(calls.map((call) => call.authorization)).toEqual([
+      'Bearer token-uji',
+      'Bearer token-uji',
+      'Bearer token-uji',
+      'Bearer token-uji',
+      'Bearer token-uji',
+    ]);
   });
 
   it('gagal dengan pesan jelas bila Firestore menolak', async () => {
