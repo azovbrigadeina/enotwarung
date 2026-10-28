@@ -9,3 +9,9 @@ out/
 AGENTS.md
 next-env.d.ts
 .firebase/
+
+# Production export Firestore (migration/); jangan commit.
+migration/
+
+# Artefak superpowers (ledger/plan workspace lokal).
+.superpowers/
