@@ -3653,6 +3653,329 @@ export default function WarungMakEnotPage() {
                 </div>
               </section>
 
+              {/* Bahan Baku & Resep Menu: Owner memetakan, Kasir menghitung fisik */}
+              <section
+                id="panduan-bahan"
+                className="scroll-mt-4 rounded-2xl border-2 border-[#16A34A] bg-emerald-50/40 p-5 shadow-sm"
+              >
+                <h2 className="mb-1 text-lg font-extrabold text-[#16A34A]">
+                  🧂 Bahan Baku &amp; Resep Menu (Owner &amp; Kasir)
+                </h2>
+                <p className="mb-4 text-xs font-semibold text-[#475569]">
+                  Owner yang mendaftarkan bahan dan memetakan menu; Kasir yang
+                  mengisi hitungan fisik saat tutup shift. Bagian ini menjelaskan
+                  urutannya dan cara membaca hasilnya dengan bahasa sehari-hari.
+                </p>
+
+                <div className="space-y-4">
+                  {/* Kartu 1 — Kenapa ini penting */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <h3 className="mb-2 text-sm font-extrabold text-[#0F172A]">
+                      1️⃣ Kenapa Ini Penting
+                    </h3>
+                    <p className="text-xs leading-relaxed text-[#475569]">
+                      Stok bahan berkurang otomatis setiap penjualan, berdasarkan
+                      resep yang dipetakan. Kalau resep belum diisi, penjualan
+                      menu itu tidak mengurangi stok apa pun — jadi akhir shift
+                      terlihat &quot;stok lebih banyak dari seharusnya&quot;. Ini
+                      bukan kerugian uang, tapi hitungan jadi tidak bisa
+                      dipercaya.
+                    </p>
+                  </div>
+
+                  {/* Kartu 2 — Alur lengkap 4 langkah (pola sama dengan Alur Shift) */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <h3 className="mb-1 text-sm font-extrabold text-[#0F172A]">
+                      2️⃣ Alur Lengkap 4 Langkah
+                    </h3>
+                    <p className="mb-3 text-[11px] font-semibold text-[#475569]">
+                      Dikerjakan berurutan: langkah 1–3 oleh Owner, langkah 4
+                      oleh Kasir.
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      {[
+                        {
+                          no: '1',
+                          title: 'Owner Daftarkan Bahan',
+                          who: 'Owner',
+                          desc: 'Tab 🧂 Kelola Bahan Baku → isi nama bahan + satuannya → simpan.',
+                          warning: null,
+                          color: 'border-[#2563EB] bg-white',
+                        },
+                        {
+                          no: '2',
+                          title: 'Owner Petakan ke Menu',
+                          who: 'Owner',
+                          desc: 'Pilih satu bahan, centang menu yang memakainya, isi jumlah per porsi, lalu simpan.',
+                          warning: null,
+                          color: 'border-emerald-300 bg-white',
+                        },
+                        {
+                          no: '3',
+                          title: 'Owner Isi Stok Awal',
+                          who: 'Owner, saat buka shift',
+                          desc: 'Hitungan fisik bahan di dapur, diisi di form buka shift SEBELUM menekan Buka Shift.',
+                          warning:
+                            'Hitung semua bahan SEBELUM menekan Buka Shift. Angka stok awal tidak bisa diubah setelah shift dibuka.',
+                          color: 'border-amber-300 bg-white',
+                        },
+                        {
+                          no: '4',
+                          title: 'Kasir Isi Hitungan Fisik',
+                          who: 'Kasir, saat tutup shift',
+                          desc: 'Kasir mengisi hitungan fisik. Aplikasi menghitung Terpakai (dari penjualan) dan Seharusnya (Awal − Terpakai).',
+                          warning: null,
+                          color: 'border-[#16A34A] bg-white',
+                        },
+                      ].map((s) => (
+                        <div
+                          key={s.no}
+                          className={`rounded-xl border-2 p-3.5 ${s.color}`}
+                        >
+                          <div className="mb-1 flex items-center gap-2">
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0F172A] text-[11px] font-extrabold text-white">
+                              {s.no}
+                            </span>
+                            <strong className="text-sm font-extrabold text-[#0F172A]">
+                              {s.title}
+                            </strong>
+                          </div>
+                          <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-[#16A34A]">
+                            {s.who}
+                          </p>
+                          <p className="text-[11px] leading-relaxed text-[#475569]">
+                            {s.desc}
+                          </p>
+                          {s.warning && (
+                            <div className="mt-2 rounded-xl border border-[#DC2626] bg-red-50 p-3 text-xs font-bold text-[#DC2626]">
+                              ⚠️ {s.warning}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Kartu 3 — Cara memetakan (Owner) */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <h3 className="mb-1 text-sm font-extrabold text-[#0F172A]">
+                      3️⃣ Cara Memetakan Menu ke Bahan (Owner)
+                    </h3>
+                    <p className="mb-3 text-[11px] font-semibold text-[#475569]">
+                      Hanya Owner yang bisa memetakan. Kasir tidak perlu — dan
+                      tidak bisa — mengubah bagian ini.
+                    </p>
+                    <ol className="space-y-3 text-sm text-[#0F172A]">
+                      {[
+                        'Buka tab 🧂 Kelola Bahan Baku, cari bahan yang ingin diatur, lalu tekan tombol "Pilih untuk mapping" di sebelahnya.',
+                        'Centang menu yang memakai bahan itu. Menu yang namanya mengandung nama bahan otomatis tercentang sebagai saran — saran itu hanya bantuan, wajib diperiksa satu per satu karena bisa salah centang.',
+                        'Isi jumlah per porsi untuk tiap menu yang dicentang. Angka ini untuk 1 porsi, bukan jumlah yang dipakai sepanjang hari itu.',
+                        'Tekan "💾 Simpan Mapping Bahan". Ulangi untuk bahan berikutnya.',
+                        'Untuk melepas mapping: buka centangnya, lalu simpan lagi.',
+                      ].map((step, i) => (
+                        <li key={i} className="flex gap-3">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#16A34A] text-xs font-extrabold text-white">
+                            {i + 1}
+                          </span>
+                          <span className="leading-relaxed">{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+
+                    <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold leading-relaxed text-[#D97706]">
+                      📊 Angka <strong>X/Y menu terpetakan</strong> di kanan atas
+                      panel berarti: dari semua menu aktif, sekian menu sudah
+                      punya minimal satu bahan. Angka ini{' '}
+                      <strong>tidak akan pernah 100%</strong> — es teh, es kopi,
+                      es kosong, dan telur asin memang tanpa bahan, jadi selalu
+                      terhitung belum. Angka ini juga <strong>bukan</strong> tanda
+                      resepnya benar: menu yang baru punya 1 dari 3 bahan tetap
+                      terhitung selesai.
+                    </div>
+
+                    <div className="mt-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs font-semibold leading-relaxed text-[#2563EB]">
+                      🔎 <strong>Menemukan menu yang belum terpetakan:</strong>{' '}
+                      pilih bahan yang paling sering dipakai (misalnya Telur
+                      Mentah), lalu periksa daftar centangnya. Menu yang tidak
+                      tercentang padahal seharusnya memakai bahan itu berarti
+                      belum terpetakan. Ulangi untuk bahan lain.
+                    </div>
+                  </div>
+
+                  {/* Kartu 4 — Membaca hasil di tutup shift (Kasir) */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <h3 className="mb-1 text-sm font-extrabold text-[#0F172A]">
+                      4️⃣ Membaca Hasil di Tutup Shift (Kasir)
+                    </h3>
+                    <p className="mb-3 text-[11px] font-semibold text-[#475569]">
+                      Ada dua tampilan berbeda di tab Tutup Buku: satu untuk
+                      mengetik, satu untuk membaca.
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                        <p className="mb-1 text-xs font-extrabold text-[#0F172A]">
+                          ✍️ Langkah 3 · Hitung Sisa Bahan — tempat mengetik
+                        </p>
+                        <p className="text-[11px] leading-relaxed text-[#475569]">
+                          Isi hanya bahan yang benar-benar Bapak/Ibu hitung.
+                          Bahan yang memang habis <strong>tulis 0</strong> —
+                          angka 0 sekarang tercatat sebagai 0 sungguhan, bukan
+                          &quot;tidak dihitung&quot;. Bahan yang tidak dihitung
+                          biarkan kosong.
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                        <p className="mb-1 text-xs font-extrabold text-[#0F172A]">
+                          📋 Tabel Rekonsiliasi Bahan — tempat membaca
+                        </p>
+                        <ul className="space-y-1 text-[11px] leading-relaxed text-[#475569]">
+                          <li>
+                            <strong>Awal</strong> — stok saat shift mulai.
+                          </li>
+                          <li>
+                            <strong>Terpakai</strong> — terjual menurut resep.
+                          </li>
+                          <li>
+                            <strong>Seharusnya</strong> — Awal − Terpakai.
+                          </li>
+                          <li>
+                            <strong>Fisik</strong> — yang Bapak/Ibu hitung.
+                          </li>
+                          <li>
+                            <strong>Selisih</strong> — Pas / Kurang N / Lebih +N.
+                          </li>
+                          <li>
+                            Tanda <strong>—</strong> berarti bahan itu tidak
+                            dihitung, bukan berarti nol.
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <p className="mb-2 mt-4 text-xs font-extrabold text-[#0F172A]">
+                      🛠️ Kalau Ada yang Janggal
+                    </p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] text-[11px] font-extrabold text-[#475569]">
+                            <th className="py-1.5 pr-2">Yang terlihat</th>
+                            <th className="py-1.5 pr-2">
+                              Kemungkinan penyebab
+                            </th>
+                            <th className="py-1.5">Yang harus dilakukan</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[
+                            [
+                              'Terpakai 0 padahal menu itu terjual',
+                              'Menu belum dipetakan',
+                              'Lapor Owner untuk memetakan setelah shift ditutup',
+                            ],
+                            [
+                              'Selisih Kurang terus di bahan yang sama',
+                              'Porsi lebih besar dari resep, atau bahan terbuang',
+                              'Lapor Owner; Owner sesuaikan jumlah per porsi setelah shift ditutup',
+                            ],
+                            [
+                              'Selisih Lebih terus',
+                              'Jumlah per porsi kelebihan, atau stok awal salah hitung',
+                              'Lapor Owner untuk dikoreksi setelah shift ditutup',
+                            ],
+                            [
+                              'Selisih hanya di satu shift',
+                              'Salah hitung fisik',
+                              'Hitung ulang bila shift masih terbuka (hanya hitungan fisik, bukan resep); bila sudah diajukan, laporkan ke Owner untuk diperbaiki setelah shift ditutup',
+                            ],
+                            [
+                              'Semua bahan bertanda —',
+                              'Stok awal tidak diisi saat buka shift',
+                              'Lapor Owner; ini tidak bisa diperbaiki di tengah shift, perbaikan dilakukan setelah shift ditutup',
+                            ],
+                          ].map(([look, cause, action]) => (
+                            <tr
+                              key={look}
+                              className="border-b border-[#F1F5F9] text-[#0F172A]"
+                            >
+                              <td className="py-1.5 pr-2 align-top font-bold">
+                                {look}
+                              </td>
+                              <td className="py-1.5 pr-2 align-top text-[#475569]">
+                                {cause}
+                              </td>
+                              <td className="py-1.5 align-top">{action}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Kartu 5 — Menu khusus */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <h3 className="mb-2 text-sm font-extrabold text-[#0F172A]">
+                      5️⃣ Menu Khusus
+                    </h3>
+                    <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-[#0F172A]">
+                      <li>
+                        <strong>Menu tanpa bahan</strong>: es teh, es kopi, es
+                        kosong, telur asin — memang tidak memotong stok, dan
+                        tidak akan pernah masuk hitungan X/Y menu terpetakan.
+                        Bukan bug.
+                      </li>
+                      <li>
+                        <strong>Menu dobel</strong>: jumlahnya sudah 2× di data.
+                        Periksa angkanya, jangan digandakan lagi.
+                      </li>
+                      <li>
+                        <strong>Menu belum dipetakan</strong>: menu baru atau yang
+                        rasanya belum diputuskan Owner (misalnya menu
+                        Indomie/Minas). Aplikasi tidak menebak.
+                      </li>
+                    </ul>
+                  </div>
+
+                  {/* Kartu 6 — Praktik baik & larangan */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                      <h3 className="mb-2 text-sm font-extrabold text-[#16A34A]">
+                        ✅ Praktik Baik
+                      </h3>
+                      <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                        <li>
+                          Hitung stok awal <strong>sebelum</strong> menekan Buka
+                          Shift — tidak bisa diubah setelahnya.
+                        </li>
+                        <li>
+                          Perbaiki jumlah per porsi di antara shift, supaya
+                          selisih shift itu tetap bisa dijelaskan.
+                        </li>
+                        <li>Kalau ragu: lapor Owner, jangan menebak.</li>
+                      </ul>
+                    </div>
+                    <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+                      <h3 className="mb-2 text-sm font-extrabold text-[#DC2626]">
+                        🚫 Larangan
+                      </h3>
+                      <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-[#0F172A]">
+                        <li>
+                          Jangan mengubah jumlah per porsi{' '}
+                          <strong>di tengah shift berjalan</strong>.
+                        </li>
+                        <li>
+                          Jangan menghapus bahan yang sudah dipakai resep.
+                        </li>
+                        <li>
+                          Selisih bahan tidak punya kolom catatan — sampaikan
+                          langsung ke Owner, jangan ditulis di tempat lain.
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                 <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm lg:col-span-6">
                   <h2 className="mb-1 text-lg font-extrabold text-[#0F172A]">
