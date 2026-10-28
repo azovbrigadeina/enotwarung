@@ -130,9 +130,11 @@ hal yang salah.
    menyuruh **lapor Owner**, bukan "tulis catatan".
 
 Ditambah: "jangan ubah jumlah per porsi di tengah shift berjalan" tetap
-berlaku, dan tabel pemecahan masalah selalu berbunyi **"perbaiki setelah shift
-ditutup"** — tidak pernah "sesuaikan sekarang". Ini menghapus pertentangan
-antara kartu 4 dan kartu 6 pada draf sebelumnya.
+berlaku, dan perbaikan jumlah per porsi selalu dilakukan **setelah shift
+ditutup** — tidak pernah "sesuaikan sekarang". Hitungan fisik yang salah
+diperbaiki dengan meminta Owner **menolak** pengajuan, bukan dengan mengubah
+angka setelah shift ditutup. Ini menghapus pertentangan antara kartu 4 dan
+kartu 6 pada draf sebelumnya.
 
 ## Isi bagian baru di tab Panduan
 
@@ -142,8 +144,10 @@ Judul: **🧂 Bahan Baku & Resep Menu (Owner & Kasir)** — `id="panduan-bahan"`
 
 Stok bahan berkurang otomatis setiap penjualan, berdasarkan resep yang
 dipetakan. Kalau resep belum diisi, penjualan menu itu tidak mengurangi stok
-apa pun — jadi akhir shift terlihat "stok lebih banyak dari seharusnya". Ini
-bukan kerugian uang, tapi hitungan jadi tidak bisa dipercaya.
+apa pun — aplikasi menganggap stok masih penuh, sehingga **Seharusnya jadi
+terlalu tinggi** padahal dapur sudah memakainya. Akibatnya tabel menampilkan
+**Kurang** walaupun sebenarnya tidak ada yang hilang. Ini bukan kerugian uang,
+tapi hitungan jadi tidak bisa dipercaya.
 
 ### Kartu 2 — Alur lengkap 4 langkah (kartu bernomor seperti Alur Shift)
 
@@ -155,7 +159,8 @@ bukan kerugian uang, tapi hitungan jadi tidak bisa dipercaya.
    isi jumlah per porsi, simpan.
 3. **Owner isi stok awal saat buka shift** — hitungan fisik bahan di dapur,
    **sebelum** menekan Buka Shift. Ada kotak peringatan merah: angka ini tidak
-   bisa diubah setelah shift dibuka.
+   bisa diubah setelah shift dibuka. Di form ini kolom kosong dihitung **0** —
+   isi semua bahan, tulis 0 bila memang habis.
 4. **Kasir isi hitungan fisik saat tutup shift** — aplikasi menghitung Terpakai
    (dari penjualan) dan Seharusnya (Awal − Terpakai).
 
@@ -166,7 +171,9 @@ Bernomor, memakai nama tombol persis seperti di layar (`Pilih untuk mapping`,
 
 - Peringatan: **saran centang otomatis** (menu yang namanya mengandung nama
   bahan) hanya bantuan — wajib diperiksa, bisa salah centang.
-- Jumlah = **untuk 1 porsi**, bukan sejumlah hari itu.
+- Jumlah = **untuk 1 porsi**, bukan sejumlah hari itu, dan angkanya dalam
+  **satuan bahan itu** (mis. `gram` untuk Kopi + Gula: 10 gram per gelas →
+  tulis 10, bukan 1).
 - Cara **melepas** mapping: buka centangnya, simpan.
 - Cara membaca `X/Y menu terpetakan` **beserta dua batasannya** (koreksi isi
   poin 1 dan 2 di atas).
@@ -182,7 +189,7 @@ Menjelaskan **dua tampilan** yang berbeda:
 - **Langkah 3 · Hitung Sisa Bahan** = tempat *mengetik* angka fisik. Isi hanya
   bahan yang benar-benar dihitung; bahan yang memang habis **tulis 0** (sekarang
   tercatat sebagai 0, bukan "tidak dihitung").
-- **Tabel Rekonsiliasi Bahan** = tempat *membaca*. Arti tiap kolom dalam bahasa
+- **Rekonsiliasi Bahan** = tempat *membaca*. Arti tiap kolom dalam bahasa
   sehari-hari: Awal (stok saat shift mulai), Terpakai (terjual menurut resep),
   Seharusnya (Awal − Terpakai), Fisik (yang Bapak/Ibu hitung), Selisih
   (`Pas` / `Kurang N` / `Lebih +N`), dan `—` yang berarti **tidak dihitung**
@@ -192,27 +199,28 @@ Lalu **tabel pemecahan masalah**:
 
 | Yang terlihat | Kemungkinan penyebab | Yang harus dilakukan |
 |---|---|---|
-| Terpakai 0 padahal menu itu terjual | Menu belum dipetakan | Lapor Owner untuk memetakan |
+| Terpakai 0 padahal menu itu terjual | Menu belum dipetakan | Lapor Owner untuk memetakan. Berlaku untuk penjualan berikutnya — penjualan yang sudah tercatat tidak berubah. |
 | Selisih `Kurang` terus di bahan yang sama | Porsi lebih besar dari resep, atau bahan terbuang | Lapor Owner; Owner sesuaikan jumlah per porsi **setelah** shift ditutup |
-| Selisih `Lebih` terus | Jumlah per porsi kelebihan, atau stok awal salah hitung | Lapor Owner untuk dikoreksi |
-| Selisih hanya di satu shift | Salah hitung fisik | Hitung ulang bila shift masih terbuka; bila sudah diajukan, laporkan |
-| Semua bahan `—` | Stok awal tidak diisi saat buka shift | Lapor Owner; ini tidak bisa diperbaiki di tengah shift |
+| Selisih `Lebih` terus | Jumlah per porsi kelebihan, atau stok awal salah hitung | Bila jumlah per porsi kelebihan, Owner memperbaikinya **setelah** shift ditutup. Bila stok awal salah hitung, angka itu **tidak bisa diubah** — pastikan benar pada shift berikutnya. |
+| Selisih hanya di satu shift | Salah hitung fisik | Hitung ulang bila shift masih terbuka. Bila sudah diajukan, minta Owner **menolak** pengajuan supaya bisa dihitung ulang. |
+| Semua bahan `—` | Stok awal tidak diisi saat buka shift, **atau** kasir mengajukan tanpa mengisi hitungan fisik | Periksa kolom **Awal**. Bila Awal terisi, minta Owner **menolak** pengajuan supaya hitungan bisa diisi. Bila Awal kosong juga, stok awal memang tidak diisi dan tidak bisa diubah untuk shift ini. |
 
 ### Kartu 5 — Menu khusus
 
 - **Menu tanpa bahan**: es teh, es kopi, es kosong, telur asin — memang tidak
-  memotong stok, dan **tidak akan pernah** masuk hitungan `X/Y`. Bukan bug.
+  memotong stok, dan **tidak akan pernah** masuk hitungan `X/Y`. Bukan
+  kerusakan aplikasi.
 - **Menu dobel**: jumlahnya sudah 2× di data. Periksa angkanya, jangan
   digandakan lagi.
 - **Menu belum dipetakan**: menu baru atau yang rasanya belum diputuskan Owner
-  (sekarang 8 menu Indomie/Minas). Aplikasi tidak menebak.
+  (misalnya menu Indomie/Minas). Aplikasi tidak menebak.
 
 ### Kartu 6 — Praktik baik & larangan
 
 - Hitung stok awal **sebelum** menekan Buka Shift — tidak bisa diubah setelahnya.
 - Jangan mengubah jumlah per porsi **di tengah shift berjalan**; perbaiki di
   antara shift, supaya selisih shift itu tetap bisa dijelaskan.
-- Jangan menghapus bahan yang sudah dipakai resep.
+- Jangan melepas centang bahan yang masih dipakai.
 - Selisih bahan **tidak punya kolom catatan** — sampaikan langsung ke Owner.
 - Kalau ragu: lapor Owner, jangan menebak.
 

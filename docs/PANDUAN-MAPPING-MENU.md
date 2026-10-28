@@ -27,8 +27,10 @@ Dikerjakan berurutan: langkah 1–3 oleh Owner, langkah 4 oleh Kasir.
 
 Stok bahan berkurang otomatis setiap penjualan, berdasarkan resep yang
 dipetakan. Kalau resep belum diisi, penjualan menu itu tidak mengurangi stok apa
-pun — jadi akhir shift terlihat "stok lebih banyak dari seharusnya". Ini bukan
-kerugian uang, tapi hitungan jadi tidak bisa dipercaya.
+pun — aplikasi menganggap stok masih penuh, sehingga **Seharusnya jadi terlalu
+tinggi** padahal dapur sudah memakainya. Akibatnya tabel menampilkan
+**Kurang** walaupun sebenarnya tidak ada yang hilang. Ini bukan kerugian uang,
+tapi hitungan jadi tidak bisa dipercaya.
 
 ---
 
@@ -52,7 +54,8 @@ simpan.
 
 **Dikerjakan Owner saat buka shift.** Hitungan fisik bahan di dapur, diisi di
 form buka shift **SEBELUM** menekan tombol buka shift ("🔓 Buka Shift Baru" /
-"🔓 Buka Shift").
+"🔓 Buka Shift"). Di form ini kolom kosong dihitung **0** — isi semua bahan,
+tulis 0 bila memang habis.
 
 > ⚠️ **Hitung semua bahan SEBELUM menekan Buka Shift.** Angka stok awal
 > **tidak bisa diubah sama sekali** setelah shift dibuka — tidak oleh Kasir,
@@ -77,8 +80,10 @@ bagian ini.
 2. Centang menu yang memakai bahan itu. Menu yang namanya mengandung nama bahan
    otomatis tercentang sebagai **saran** — saran itu hanya bantuan, **wajib
    diperiksa satu per satu** karena bisa salah centang.
-3. Isi **jumlah per porsi** untuk tiap menu yang dicentang. Angka ini untuk
-   **1 porsi**, bukan jumlah yang dipakai sepanjang hari itu.
+3. Isi **jumlah per porsi** untuk tiap menu yang dicentang — dalam **satuan
+   bahan itu** (lihat "Satuan: gram" / pcs di atas daftar centang). Contoh:
+   Kopi + Gula dipakai 10 gram per gelas → tulis **10**, bukan 1. Angka ini
+   untuk **1 porsi**, bukan jumlah yang dipakai sepanjang hari itu.
 4. Tekan **"💾 Simpan Mapping Bahan"**. Ulangi untuk bahan berikutnya.
 5. Untuk **melepas** mapping: buka centangnya, lalu simpan lagi.
 
@@ -118,7 +123,10 @@ untuk membaca.
 - Bahan yang **tidak dihitung** → biarkan **kosong**. Jangan diisi 0 kalau
   sebenarnya tidak dihitung.
 
-### 📋 Tabel Rekonsiliasi Bahan — tempat membaca
+> Aturan ini khusus form **tutup shift**. Di form **buka shift** (stok awal),
+> kolom kosong justru dihitung **0** — lihat Langkah 3 di atas.
+
+### 📋 Rekonsiliasi Bahan — tempat membaca
 
 | Kolom | Artinya |
 |---|---|
@@ -134,11 +142,11 @@ Tanda **—** berarti bahan itu **tidak dihitung**, bukan berarti nol.
 
 | Yang terlihat | Kemungkinan penyebab | Yang harus dilakukan |
 |---|---|---|
-| Terpakai 0 padahal menu itu terjual | Menu belum dipetakan | Lapor Owner untuk memetakan **setelah shift ditutup** |
+| Terpakai 0 padahal menu itu terjual | Menu belum dipetakan | Lapor Owner untuk memetakan. Berlaku untuk penjualan berikutnya — penjualan yang sudah tercatat tidak berubah. |
 | Selisih `Kurang` terus di bahan yang sama | Porsi lebih besar dari resep, atau bahan terbuang | Lapor Owner; Owner menyesuaikan jumlah per porsi **setelah shift ditutup** |
-| Selisih `Lebih` terus | Jumlah per porsi kelebihan, atau stok awal salah hitung | Lapor Owner untuk dikoreksi **setelah shift ditutup** |
-| Selisih hanya di satu shift | Salah hitung fisik | Hitung ulang bila shift masih terbuka; bila sudah diajukan, lapor Owner (perbaikan setelah shift ditutup) |
-| Semua bahan bertanda — | Stok awal tidak diisi saat buka shift | Lapor Owner. Stok awal shift ini **tidak bisa diubah lagi** — pastikan hitungan terisi saat membuka shift berikutnya |
+| Selisih `Lebih` terus | Jumlah per porsi kelebihan, atau stok awal salah hitung | Bila jumlah per porsi kelebihan, Owner memperbaikinya **setelah shift ditutup**. Bila stok awal salah hitung, angka itu **tidak bisa diubah** — pastikan benar pada shift berikutnya. |
+| Selisih hanya di satu shift | Salah hitung fisik | Hitung ulang bila shift masih terbuka. Bila sudah diajukan, minta Owner **menolak** pengajuan supaya bisa dihitung ulang. |
+| Semua bahan bertanda — | Stok awal tidak diisi saat buka shift, **atau** kasir mengajukan tanpa mengisi hitungan fisik | Periksa kolom **Awal**. Bila Awal terisi, minta Owner **menolak** pengajuan supaya hitungan bisa diisi. Bila Awal kosong juga, stok awal memang tidak diisi dan tidak bisa diubah untuk shift ini — pastikan terisi saat membuka shift berikutnya. |
 
 ---
 
@@ -168,7 +176,7 @@ Tanda **—** berarti bahan itu **tidak dihitung**, bukan berarti nol.
 ### 🚫 Larangan
 
 - Jangan mengubah jumlah per porsi **di tengah shift berjalan**.
-- Jangan menghapus bahan yang sudah dipakai resep.
+- Jangan melepas centang bahan yang masih dipakai.
 - Selisih bahan **tidak punya kolom catatan** — sampaikan langsung ke Owner,
   jangan ditulis di tempat lain.
 

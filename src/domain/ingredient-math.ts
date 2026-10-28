@@ -14,7 +14,14 @@ export interface IngredientReconRow {
   used: number;
   expected: number;
   actual: number;
+  /**
+   * Selisih Fisik − Seharusnya. Hanya bermakna bila `counted` bernilai true;
+   * saat `counted` false, `actual` dianggap 0 dan `difference` ikut terhitung
+   * (0 − expected) sehingga tidak boleh dijumlahkan mentah-mentah oleh
+   * laporan/ekspor. Abaikan `difference` bila `counted` false.
+   */
   difference: number;
+  /** true bila bahan ini benar-benar diisi kasir (termasuk isian 0). */
   counted: boolean;
 }
 
@@ -54,6 +61,32 @@ export function mergeIngredientQty(list: IngredientQty[]): IngredientQty[] {
 /** Gabungkan hitungan fisik; qty 0 dipertahankan (artinya "sudah dihitung, habis"). */
 export function mergeIngredientCounts(list: IngredientQty[]): IngredientQty[] {
   return mergeQty(list, true);
+}
+
+/**
+ * Ubah isian hitungan fisik menjadi payload tutup shift.
+ * - isian kosong / bukan angka → tidak dikirim (artinya tidak dihitung)
+ * - "0" → dikirim sebagai qty 0 (artinya dihitung, memang habis)
+ * - bahan di luar daftar rekon → tidak dikirim
+ *
+ * `entries` berisi angka yang sudah dibersihkan UI (hanya digit atau string
+ * kosong), bukan teks mentah. Hasil diurutkan per ingredientId agar stabil,
+ * sama seperti `mergeIngredientCounts`.
+ */
+export function closingCountsFromInput(
+  entries: Array<[string, string]>,
+  reconIngredientIds: readonly string[]
+): IngredientQty[] {
+  const allowed = new Set(reconIngredientIds);
+  const counts: IngredientQty[] = [];
+  for (const [ingredientId, raw] of entries) {
+    if (raw === '') continue;
+    if (!allowed.has(ingredientId)) continue;
+    const qty = Number(raw);
+    if (!Number.isFinite(qty)) continue;
+    counts.push({ ingredientId, qty });
+  }
+  return sortByIngredientId(counts);
 }
 
 export function computeIngredientUsage(

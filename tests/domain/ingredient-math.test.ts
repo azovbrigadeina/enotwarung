@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  closingCountsFromInput,
   computeIngredientUsage,
   calculateIngredientReconciliation,
   mergeIngredientCounts,
@@ -93,6 +94,38 @@ describe('calculateIngredientReconciliation', () => {
     expect(rows).toEqual([
       { ingredientId: 'cup', opening: 0, used: 4, expected: -4, actual: 0, difference: 4, counted: false },
     ]);
+  });
+});
+
+describe('closingCountsFromInput', () => {
+  it('mempertahankan isian "0" sebagai qty 0 (sudah dihitung, memang habis)', () => {
+    expect(closingCountsFromInput([['ayam', '0']], ['ayam'])).toEqual([
+      { ingredientId: 'ayam', qty: 0 },
+    ]);
+  });
+
+  it('membuang isian kosong (tidak dihitung)', () => {
+    expect(
+      closingCountsFromInput(
+        [
+          ['ayam', ''],
+          ['cup', '4'],
+        ],
+        ['ayam', 'cup']
+      )
+    ).toEqual([{ ingredientId: 'cup', qty: 4 }]);
+  });
+
+  it('membuang bahan di luar daftar rekonsiliasi walaupun terisi', () => {
+    expect(
+      closingCountsFromInput(
+        [
+          ['ayam', '3'],
+          ['bahan-lain', '7'],
+        ],
+        ['ayam']
+      )
+    ).toEqual([{ ingredientId: 'ayam', qty: 3 }]);
   });
 });
 

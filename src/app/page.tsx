@@ -10,6 +10,7 @@ import { APP_VERSION } from '@/app/version';
 import { isExpenseMovement } from '@/domain/accounting-math';
 import type { SessionUser } from '@/lib/client-ledger';
 import type { IngredientReconRow } from '@/domain/ingredient-math';
+import { closingCountsFromInput } from '@/domain/ingredient-math';
 import {
   buildFoodIllustrationDataUri,
   WARUNG_ICON_PRESETS,
@@ -910,13 +911,25 @@ export default function WarungMakEnotPage() {
   // Kuncinya activeTab, bukan window.location.hash: hash yang sama tidak
   // memicu efek lagi, sedangkan menekan tautan kedua kali selalu mengubah
   // activeTab (Tutup Buku → Panduan) sehingga efek ikut jalan lagi.
+  // Hash dibersihkan setelah menggulir supaya tombol 📖 Panduan berikutnya
+  // tidak terus melompat ke bagian bahan.
   // Murni DOM — tidak menyentuh data/Firestore.
+  //
+  // Sengaja useEffect, bukan useLayoutEffect: halaman ini di-prerender untuk
+  // static export, dan useLayoutEffect di jalur render server memunculkan
+  // peringatan hidrasi React. Satu frame di offset lama lebih ringan daripada
+  // risiko itu.
   useEffect(() => {
     if (activeTab !== 'guide') return;
     if (window.location.hash !== '#panduan-bahan') return;
     document
       .getElementById('panduan-bahan')
       ?.scrollIntoView({ block: 'start' });
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search
+    );
   }, [activeTab]);
 
   // Pembaruan otomatis: bandingkan buildId halaman dengan server tiap 2 menit.
@@ -1628,16 +1641,10 @@ export default function WarungMakEnotPage() {
         actualCashCounted: parsedActualCash,
         actualQrisCounted: parsedActualQris,
         closingNotes: closingNotesInput,
-        actualClosingIngredients: Object.entries(actualIngredientsInput)
-          .filter(
-            ([ingredientId, raw]) =>
-              ingredientRecon.some((row) => row.ingredientId === ingredientId) &&
-              parseDigits(raw) !== ''
-          )
-          .map(([ingredientId, raw]) => ({
-            ingredientId,
-            qty: Number(parseDigits(raw) || 0),
-          })),
+        actualClosingIngredients: closingCountsFromInput(
+          Object.entries(actualIngredientsInput),
+          ingredientRecon.map((row) => row.ingredientId)
+        ),
       });
       closeBookDialogRef.current?.close();
       setClosingFeedback({
@@ -3673,7 +3680,7 @@ export default function WarungMakEnotPage() {
               {/* Bahan Baku & Resep Menu: Owner memetakan, Kasir menghitung fisik */}
               <section
                 id="panduan-bahan"
-                className="scroll-mt-4 rounded-2xl border-2 border-[#16A34A] bg-emerald-50/40 p-5 shadow-sm"
+                className="scroll-mt-16 rounded-2xl border-2 border-[#16A34A] bg-emerald-50/40 p-5 shadow-sm"
               >
                 <h2 className="mb-1 text-lg font-extrabold text-[#16A34A]">
                   🧂 Bahan Baku &amp; Resep Menu (Owner &amp; Kasir)
@@ -3693,10 +3700,13 @@ export default function WarungMakEnotPage() {
                     <p className="text-xs leading-relaxed text-[#475569]">
                       Stok bahan berkurang otomatis setiap penjualan, berdasarkan
                       resep yang dipetakan. Kalau resep belum diisi, penjualan
-                      menu itu tidak mengurangi stok apa pun — jadi akhir shift
-                      terlihat &quot;stok lebih banyak dari seharusnya&quot;. Ini
-                      bukan kerugian uang, tapi hitungan jadi tidak bisa
-                      dipercaya.
+                      menu itu tidak mengurangi stok apa pun — aplikasi
+                      menganggap stok masih penuh, sehingga{' '}
+                      <strong>Seharusnya jadi terlalu tinggi</strong> padahal
+                      dapur sudah memakainya. Akibatnya tabel menampilkan{' '}
+                      <strong>Kurang</strong> walaupun sebenarnya tidak ada yang
+                      hilang. Ini bukan kerugian uang, tapi hitungan jadi tidak
+                      bisa dipercaya.
                     </p>
                   </div>
 
@@ -3731,7 +3741,7 @@ export default function WarungMakEnotPage() {
                           no: '3',
                           title: 'Owner Isi Stok Awal',
                           who: 'Owner, saat buka shift',
-                          desc: 'Hitungan fisik bahan di dapur, diisi di form buka shift SEBELUM menekan tombol buka shift ("🔓 Buka Shift Baru" / "🔓 Buka Shift").',
+                          desc: 'Hitungan fisik bahan di dapur, diisi di form buka shift SEBELUM menekan tombol buka shift ("🔓 Buka Shift Baru" / "🔓 Buka Shift"). Di form ini kolom kosong dihitung 0 — isi semua bahan, tulis 0 bila memang habis.',
                           warning:
                             'Hitung semua bahan SEBELUM menekan Buka Shift. Angka stok awal tidak bisa diubah setelah shift dibuka.',
                           color: 'border-amber-300 bg-white',
@@ -3786,7 +3796,7 @@ export default function WarungMakEnotPage() {
                       {[
                         'Buka tab 🍽️ Menu & Harga, lalu panel 🧂 Kelola Bahan Baku. Cari bahan yang ingin diatur, tekan tombol "Pilih untuk mapping" di sebelahnya.',
                         'Centang menu yang memakai bahan itu. Menu yang namanya mengandung nama bahan otomatis tercentang sebagai saran — saran itu hanya bantuan, wajib diperiksa satu per satu karena bisa salah centang.',
-                        'Isi jumlah per porsi untuk tiap menu yang dicentang. Angka ini untuk 1 porsi, bukan jumlah yang dipakai sepanjang hari itu.',
+                        'Isi jumlah per porsi untuk tiap menu yang dicentang — dalam satuan bahan itu (lihat "satuan: gram" / pcs di atas daftar centang). Contoh: Kopi + Gula dipakai 10 gram per gelas → tulis 10, bukan 1. Angka ini untuk 1 porsi, bukan jumlah yang dipakai sepanjang hari itu.',
                         'Tekan "💾 Simpan Mapping Bahan". Ulangi untuk bahan berikutnya.',
                         'Untuk melepas mapping: buka centangnya, lalu simpan lagi.',
                       ].map((step, i) => (
@@ -3849,7 +3859,7 @@ export default function WarungMakEnotPage() {
                       </div>
                       <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                         <p className="mb-1 text-xs font-extrabold text-[#0F172A]">
-                          📋 Tabel Rekonsiliasi Bahan — tempat membaca
+                          📋 Rekonsiliasi Bahan — tempat membaca
                         </p>
                         <ul className="space-y-1 text-[11px] leading-relaxed text-[#475569]">
                           <li>
@@ -3894,7 +3904,7 @@ export default function WarungMakEnotPage() {
                             [
                               'Terpakai 0 padahal menu itu terjual',
                               'Menu belum dipetakan',
-                              'Lapor Owner untuk memetakan setelah shift ditutup',
+                              'Lapor Owner untuk memetakan. Berlaku untuk penjualan berikutnya — penjualan yang sudah tercatat tidak berubah.',
                             ],
                             [
                               'Selisih Kurang terus di bahan yang sama',
@@ -3904,17 +3914,17 @@ export default function WarungMakEnotPage() {
                             [
                               'Selisih Lebih terus',
                               'Jumlah per porsi kelebihan, atau stok awal salah hitung',
-                              'Lapor Owner untuk dikoreksi setelah shift ditutup',
+                              'Bila jumlah per porsi kelebihan, Owner memperbaikinya setelah shift ditutup. Bila stok awal salah hitung, angka itu tidak bisa diubah — pastikan benar pada shift berikutnya.',
                             ],
                             [
                               'Selisih hanya di satu shift',
                               'Salah hitung fisik',
-                              'Hitung ulang bila shift masih terbuka; bila sudah diajukan, lapor Owner (perbaikan setelah shift ditutup).',
+                              'Hitung ulang bila shift masih terbuka. Bila sudah diajukan, minta Owner menolak pengajuan supaya bisa dihitung ulang.',
                             ],
                             [
                               'Semua bahan bertanda —',
-                              'Stok awal tidak diisi saat buka shift',
-                              'Lapor Owner. Stok awal shift ini tidak bisa diubah lagi — pastikan hitungan terisi saat membuka shift berikutnya.',
+                              'Stok awal tidak diisi saat buka shift, atau kasir mengajukan tanpa mengisi hitungan fisik',
+                              'Periksa kolom Awal. Bila Awal terisi, minta Owner menolak pengajuan supaya hitungan bisa diisi. Bila Awal kosong juga, stok awal memang tidak diisi dan tidak bisa diubah untuk shift ini — pastikan terisi saat membuka shift berikutnya.',
                             ],
                           ].map(([look, cause, action]) => (
                             <tr
@@ -3945,7 +3955,7 @@ export default function WarungMakEnotPage() {
                         <strong>Menu tanpa bahan</strong>: es teh, es kopi, es
                         kosong, telur asin — memang tidak memotong stok, dan
                         tidak akan pernah masuk hitungan X/Y menu terpetakan.
-                        Bukan bug.
+                        Bukan kerusakan aplikasi.
                       </li>
                       <li>
                         <strong>Menu dobel</strong>: jumlahnya sudah 2× di data.
@@ -3987,7 +3997,7 @@ export default function WarungMakEnotPage() {
                           <strong>di tengah shift berjalan</strong>.
                         </li>
                         <li>
-                          Jangan menghapus bahan yang sudah dipakai resep.
+                          Jangan melepas centang bahan yang masih dipakai.
                         </li>
                         <li>
                           Selisih bahan tidak punya kolom catatan — sampaikan
@@ -4735,16 +4745,19 @@ export default function WarungMakEnotPage() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        window.location.hash = 'panduan-bahan';
-                        setActiveTab('guide');
-                      }}
-                      className="text-[11px] font-extrabold text-[#2563EB] underline"
-                    >
-                      ❓ Cara membaca tabel ini
-                    </button>
+                    {ingredientRecon.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.location.hash = 'panduan-bahan';
+                          setActiveTab('guide');
+                        }}
+                        className="touch-target inline-flex items-center px-1 text-[11px] font-extrabold text-[#2563EB] underline"
+                      >
+                        <span aria-hidden="true">❓</span> Cara membaca tabel
+                        ini
+                      </button>
+                    )}
 
                     {/* Langkah 3: Hitung fisik bahan (opsional) */}
                     {ingredientRecon.length > 0 && (
@@ -4888,16 +4901,18 @@ export default function WarungMakEnotPage() {
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.location.hash = 'panduan-bahan';
-                    setActiveTab('guide');
-                  }}
-                  className="text-[11px] font-extrabold text-[#2563EB] underline"
-                >
-                  ❓ Cara membaca tabel ini
-                </button>
+                {ingredientRecon.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.location.hash = 'panduan-bahan';
+                      setActiveTab('guide');
+                    }}
+                    className="touch-target inline-flex items-center px-1 text-[11px] font-extrabold text-[#2563EB] underline"
+                  >
+                    <span aria-hidden="true">❓</span> Cara membaca tabel ini
+                  </button>
+                )}
 
                 {/* Tabel rekonsiliasi bahan: live saat shift berjalan, final
                     saat shift sudah ditutup (nilai dari actualClosingIngredients). */}
@@ -6320,7 +6335,7 @@ export default function WarungMakEnotPage() {
                                   htmlFor={`map-qty-${m.id}`}
                                   className="text-[11px] font-bold text-[#475569]"
                                 >
-                                  Qty
+                                  Jumlah
                                 </label>
                                 <input
                                   id={`map-qty-${m.id}`}
