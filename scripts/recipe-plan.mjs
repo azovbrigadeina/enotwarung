@@ -134,7 +134,12 @@ function drinkItemFor(name, tokens) {
   if (has('kopi') && has('saset')) {
     return name.includes('es kopi') ? { key: 'cupEs', qty: 1 } : { key: 'cupKopi', qty: 1 };
   }
-  if (has('teh') && (name.includes('teh hangat') || name.includes('teh manis panas'))) {
+  // `teh panas` = teh manis (keputusan owner 2026-10-28); dicocokkan persis
+  // supaya tidak ada menu lain yang ikut tertarik.
+  if (
+    has('teh') &&
+    (name.includes('teh hangat') || name.includes('teh manis panas') || name === 'teh panas')
+  ) {
     return { key: 'gulaPutih', qty: GRAM_PER_GELAS };
   }
   return null;

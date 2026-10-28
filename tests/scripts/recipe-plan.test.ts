@@ -99,6 +99,14 @@ describe('recipeFor — minuman & kemasan', () => {
     expect(keys('Teh Manis Panas (Bungkus)')).toEqual(['gulaPutihx10']);
   });
 
+  it('Teh Panas adalah teh manis → gula putih 10 g (keputusan owner)', () => {
+    expect(recipeFor('Teh Panas')).toEqual({ items: [{ key: 'gulaPutih', qty: 10 }] });
+  });
+
+  it('melebarkan aturan teh tidak menyentuh menu non-teh', () => {
+    expect(recipeFor('Kopi Saset Panas')).toEqual({ items: [{ key: 'cupKopi', qty: 1 }] });
+  });
+
   it('es teh manis, es kopi hitam, es kosong tanpa bahan (keputusan owner)', () => {
     expect(keys('Es Teh Manis')).toEqual([]);
     expect(keys('Es Kopi Hitam + Gula')).toEqual([]);
