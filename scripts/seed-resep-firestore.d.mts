@@ -42,12 +42,34 @@ export interface SeedOptions {
   projectId?: string;
   adcPath?: string;
   fetchImpl?: typeof fetch;
+  /** Folder backup `--apply` (default `<repo>/backup`); tes memakai folder sementara. */
+  backupDir?: string;
+}
+
+/** Satu patch dokumen: `path` relatif ke root documents Firestore. */
+export interface FirestorePatch {
+  path: string;
+  updateMask: string[];
+  fields: Record<string, FirestoreTypedValue>;
+}
+
+/** Isi `backup/resep-<ISO timestamp>.json`: state mentah sebelum `--apply`. */
+export interface BackupFile {
+  createdAt: string;
+  projectId: string;
+  existingIngredients: FirestoreStateIngredient[];
+  menus: FirestoreStateMenu[];
+  salesCount: Record<string, number>;
 }
 
 export function toFirestoreValue(value: unknown): FirestoreTypedValue;
 export function fromFirestoreValue(value: unknown): PlainFirestoreValue;
 export function readState(token: string, options?: SeedOptions): Promise<FirestoreState>;
 export function getAccessToken(options?: SeedOptions): Promise<string>;
+export function buildPatches(plan: Plan, ingredientIndex: Map<string, string>): FirestorePatch[];
+export function buildRestorePatches(backup: BackupFile, state: FirestoreState): FirestorePatch[];
+export function runApply(options?: SeedOptions): Promise<number>;
+export function runRestore(file: string, options?: SeedOptions): Promise<number>;
 export function formatDryRun(input: {
   plan: Plan;
   existingIngredients?: FirestoreStateIngredient[];

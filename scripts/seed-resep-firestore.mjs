@@ -2,34 +2,54 @@
 //
 // Isi stok bahan baku (21) + resep menu ke Firestore produksi lewat REST v1.
 // Katalog & aturan resep ada di scripts/recipe-plan.mjs; skrip ini hanya
-// membaca keadaan produksi, menghitung diff, lalu (mode dry-run) mencetaknya.
+// membaca keadaan produksi, menghitung diff, lalu mencetaknya (dry-run) atau
+// menuliskannya lewat PATCH + updateMask sempit (`--apply`).
 //
 // Pemakaian:
-//   node scripts/seed-resep-firestore.mjs            # dry-run (default)
+//   node scripts/seed-resep-firestore.mjs                 # dry-run (default)
+//   node scripts/seed-resep-firestore.mjs --apply         # backup, tulis, verifikasi
+//   node scripts/seed-resep-firestore.mjs --restore <f>   # kembalikan dari backup
 //
 // Mode dry-run TIDAK PERNAH menulis ke Firestore: semua panggilan ke
 // firestore.googleapis.com di berkas ini adalah GET (lihat fetchCollection).
-// Penulisan (PATCH) baru ada di Task 4 (`--apply`).
+// Menulis hanya lewat `--apply` / `--restore`: semuanya PATCH + updateMask
+// sempit (hanya field yang berubah). Tidak ada POST/DELETE ke Firestore dan
+// tidak ada jalur kode yang menghapus dokumen.
 //
 // Autentikasi: Application Default Credentials
 // (~/.config/gcloud/application_default_credentials.json, type
 // `authorized_user`) → tukar refresh_token jadi access token. Token hanya
 // hidup di memori proses ini; tidak pernah ditulis ke disk atau dicetak.
 
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { INGREDIENTS, buildPlan } from './recipe-plan.mjs';
 
 const DEFAULT_PROJECT_ID = 'enot-warung';
 const FIRESTORE_PAGE_SIZE = 300;
+const FIRESTORE_ROOT = 'https://firestore.googleapis.com/v1';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const ADC_PATH = join(homedir(), '.config', 'gcloud', 'application_default_credentials.json');
 
 /** Koleksi yang dibaca (read-only) untuk menghitung rencana. */
 const COLLECTIONS = ['ingredients', 'menu_items', 'transaction_items'];
+
+/**
+ * Field yang dibaca per koleksi (`mask.fieldPaths`). Tanpa mask, Firestore
+ * mengirim seluruh dokumen — `menu_items.imageUrl` berisi data URI base64
+ * (~10 MB per run). Hanya field yang dipakai buildPlan yang diminta.
+ */
+const READ_MASKS = {
+  ingredients: ['name', 'unit', 'isActive', 'sortOrder'],
+  menu_items: ['name', 'salePrice', 'isActive', 'recipe', 'categoryId'],
+  transaction_items: ['menuItemId'],
+};
+
+/** Folder backup default: <repo>/backup (di-.gitignore, isinya data produksi). */
+const DEFAULT_BACKUP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'backup');
 
 // ---------------------------------------------------------------------------
 // Encoder / decoder typed value Firestore REST
@@ -148,16 +168,18 @@ function restDocumentToPlain(document) {
 /**
  * Ambil satu koleksi halaman demi halaman (pageSize 300) sampai
  * `nextPageToken` habis. Metode selalu GET — tidak ada parameter method.
+ * `fieldMask` menjadi `mask.fieldPaths` agar hanya field yang dipakai terbaca.
  */
-async function fetchCollection({ token, collection, projectId, fetchImpl }) {
+async function fetchCollection({ token, collection, projectId, fetchImpl, fieldMask = [] }) {
   const documents = [];
   let pageToken;
   do {
     const url = new URL(
-      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+      `${FIRESTORE_ROOT}/projects/${encodeURIComponent(projectId)}` +
         `/databases/(default)/documents/${encodeURIComponent(collection)}`
     );
     url.searchParams.set('pageSize', String(FIRESTORE_PAGE_SIZE));
+    for (const field of fieldMask) url.searchParams.append('mask.fieldPaths', field);
     if (pageToken) url.searchParams.set('pageToken', pageToken);
 
     const response = await fetchImpl(url, {
@@ -219,7 +241,13 @@ export async function readState(token, options = {}) {
 
   const docs = {};
   for (const collection of COLLECTIONS) {
-    docs[collection] = await fetchCollection({ token, collection, projectId, fetchImpl });
+    docs[collection] = await fetchCollection({
+      token,
+      collection,
+      projectId,
+      fetchImpl,
+      fieldMask: READ_MASKS[collection] ?? [],
+    });
   }
 
   const existingIngredients = docs.ingredients.map(({ id, data }) => ({
@@ -427,27 +455,460 @@ export function formatDryRun({ plan, existingIngredients = [], menus = [] }) {
 }
 
 // ---------------------------------------------------------------------------
+// Patch & penulisan (PATCH + updateMask sempit)
+// ---------------------------------------------------------------------------
+
+/**
+ * ID bahan untuk satu item resep. Plan sudah memakai ID (bukan kunci
+ * katalog); `ingredientIndex` (key → id) hanya jaring pengaman bila item masih
+ * berbentuk `{ key }`.
+ */
+function recipeItemId(item, ingredientIndex) {
+  if (typeof item?.ingredientId === 'string' && item.ingredientId.length > 0) {
+    return item.ingredientId;
+  }
+  const key = typeof item?.key === 'string' ? item.key : '';
+  const id = key ? ingredientIndex.get(key) : undefined;
+  if (!id) {
+    throw new Error(`Item resep tanpa ingredientId yang dikenal: ${JSON.stringify(item)}`);
+  }
+  return id;
+}
+
+/**
+ * Ubah rencana menjadi daftar patch dokumen. Urutannya tetap supaya keluaran
+ * mudah dibaca: create → rename → setRecipe → clearRecipe → deactivate →
+ * reprice.
+ *
+ * `updateMask` sengaja sempit: field di luar mask (mis. `_ses`, `id`,
+ * `categoryId`, `imageUrl`, `sortOrder` menu, dan nominal selain `salePrice`)
+ * tidak pernah ikut tertulis.
+ */
+export function buildPatches(plan, ingredientIndex) {
+  const patches = [];
+
+  // 1) Bahan baru: dokumennya belum ada, jadi field awalnya ditulis lengkap.
+  for (const ing of plan.ingredients.create) {
+    patches.push({
+      path: `ingredients/${ing.id}`,
+      updateMask: ['name', 'unit', 'isActive', 'sortOrder'],
+      fields: {
+        name: toFirestoreValue(ing.name),
+        unit: toFirestoreValue(ing.unit),
+        isActive: toFirestoreValue(true),
+        sortOrder: toFirestoreValue(ing.sortOrder),
+      },
+    });
+  }
+
+  // 2) Rename bahan lama: hanya `name`.
+  for (const ing of plan.ingredients.rename) {
+    patches.push({
+      path: `ingredients/${ing.id}`,
+      updateMask: ['name'],
+      fields: { name: toFirestoreValue(ing.to) },
+    });
+  }
+
+  // 3) Resep menu.
+  for (const menu of plan.menus.setRecipe) {
+    const items = menu.items.map((item) => ({
+      ingredientId: recipeItemId(item, ingredientIndex),
+      qty: item.qty,
+    }));
+    patches.push({
+      path: `menu_items/${menu.id}`,
+      updateMask: ['recipe'],
+      fields: { recipe: toFirestoreValue(items) },
+    });
+  }
+
+  // 4) Resep dikosongkan (menu yang seharusnya tanpa bahan).
+  for (const menu of plan.menus.clearRecipe) {
+    patches.push({
+      path: `menu_items/${menu.id}`,
+      updateMask: ['recipe'],
+      fields: { recipe: toFirestoreValue([]) },
+    });
+  }
+
+  // 5) Menu kembar / salah ketik dinonaktifkan — tidak pernah dihapus.
+  for (const menu of plan.menus.deactivate) {
+    patches.push({
+      path: `menu_items/${menu.id}`,
+      updateMask: ['isActive'],
+      fields: { isActive: toFirestoreValue(false) },
+    });
+  }
+
+  // 6) Harga salah diperbaiki: hanya `salePrice`.
+  for (const menu of plan.menus.reprice) {
+    patches.push({
+      path: `menu_items/${menu.id}`,
+      updateMask: ['salePrice'],
+      fields: { salePrice: toFirestoreValue(menu.to) },
+    });
+  }
+
+  return patches;
+}
+
+function documentUrl(projectId, path) {
+  const encodedPath = String(path).split('/').map(encodeURIComponent).join('/');
+  return new URL(
+    `${FIRESTORE_ROOT}/projects/${encodeURIComponent(projectId)}` +
+      `/databases/(default)/documents/${encodedPath}`
+  );
+}
+
+function patchUrl(projectId, patch) {
+  const url = documentUrl(projectId, patch.path);
+  for (const field of patch.updateMask) url.searchParams.append('updateMask.fieldPaths', field);
+  return url;
+}
+
+/**
+ * Kirim satu PATCH. Tanpa retry: kegagalan langsung dilempar supaya tidak ada
+ * tulisan ganda; pemulihan lewat `--restore <berkas backup>`.
+ */
+async function sendPatch({ token, projectId, patch, fetchImpl }) {
+  const response = await fetchImpl(patchUrl(projectId, patch), {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields: patch.fields }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(
+      `GAGAL menulis ${patch.path}: HTTP ${response.status} ${text.slice(0, 300).trim()}\n` +
+        'Tidak ada retry otomatis (supaya tidak menulis ganda). Sebagian perubahan ' +
+        'mungkin sudah tertulis — pulihkan dengan: ' +
+        'node scripts/seed-resep-firestore.mjs --restore <berkas backup>.'
+    );
+  }
+  return response;
+}
+
+/** Jumlah perubahan pada sebuah rencana (0 = produksi sudah sesuai). */
+function planChangeCount(plan) {
+  return (
+    plan.ingredients.create.length +
+    plan.ingredients.rename.length +
+    plan.menus.setRecipe.length +
+    plan.menus.clearRecipe.length +
+    plan.menus.deactivate.length +
+    plan.menus.reprice.length
+  );
+}
+
+function planFor(state) {
+  return buildPlan({
+    existingIngredients: state.existingIngredients,
+    menus: state.menus,
+    salesCount: state.salesCount,
+  });
+}
+
+/** Kunci katalog → ID bahan, dipakai buildPatches. */
+function catalogIndex() {
+  return new Map(INGREDIENTS.map((ing) => [ing.key, ing.id]));
+}
+
+/**
+ * Simpan state mentah SEBELUM perubahan ke `backup/resep-<ISO timestamp>.json`.
+ * Berkas ini berisi data produksi — `backup/` di-.gitignore, jangan di-commit.
+ */
+function writeBackup({ state, projectId, backupDir }) {
+  const dir = backupDir ?? DEFAULT_BACKUP_DIR;
+  mkdirSync(dir, { recursive: true });
+  const createdAt = new Date().toISOString();
+  const file = join(dir, `resep-${createdAt}.json`);
+  writeFileSync(
+    file,
+    `${JSON.stringify(
+      {
+        createdAt,
+        projectId,
+        existingIngredients: state.existingIngredients,
+        menus: state.menus,
+        salesCount: state.salesCount,
+      },
+      null,
+      2
+    )}\n`,
+    'utf8'
+  );
+  return file;
+}
+
+/**
+ * `--apply`: backup → PATCH satu per satu → baca ulang → rencana harus kosong.
+ * Gagal di tengah = berhenti tanpa retry; state yang sudah sebagian ditulis
+ * bisa dipulihkan dengan `--restore <berkas backup>`.
+ */
+export async function runApply(options = {}) {
+  const projectId = options.projectId ?? DEFAULT_PROJECT_ID;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const token = await getAccessToken(options);
+  const state = await readState(token, options);
+  const plan = planFor(state);
+  const patches = buildPatches(plan, catalogIndex());
+
+  if (patches.length === 0) {
+    process.stdout.write(
+      'Tidak ada perubahan: produksi sudah sesuai katalog & aturan resep (0 tulisan).\n'
+    );
+    return 0;
+  }
+
+  // Backup WAJIB selesai sebelum PATCH pertama: bila ada yang gagal di tengah,
+  // `--restore` masih punya keadaan awal.
+  const backupFile = writeBackup({ state, projectId, backupDir: options.backupDir });
+  process.stdout.write(`Backup state sebelum perubahan: ${backupFile}\n`);
+  process.stdout.write(`Menulis ${patches.length} perubahan (PATCH + updateMask sempit)...\n`);
+
+  for (const patch of patches) {
+    process.stdout.write(`  PATCH ${patch.path} [${patch.updateMask.join(', ')}]\n`);
+    try {
+      await sendPatch({ token, projectId, patch, fetchImpl });
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
+
+  const after = await readState(token, options);
+  const remaining = planFor(after);
+  const remainingCount = planChangeCount(remaining);
+  if (remainingCount > 0) {
+    process.stderr.write(
+      `Verifikasi GAGAL: ${remainingCount} perubahan masih tersisa setelah menulis.\n` +
+        'Kemungkinan field yang ditulis tidak dibaca aplikasi, atau produksi berubah ' +
+        'saat skrip berjalan.\n'
+    );
+    process.stderr.write('Sisa rencana (seharusnya sudah tertulis):\n');
+    process.stderr.write(
+      formatDryRun({
+        plan: remaining,
+        existingIngredients: after.existingIngredients,
+        menus: after.menus,
+      })
+    );
+    process.stderr.write(`Backup: ${backupFile}\n`);
+    return 1;
+  }
+
+  process.stdout.write(
+    `Verifikasi OK: ${patches.length} perubahan tertulis, rencana ulang kosong (0 perubahan).\n`
+  );
+  return 0;
+}
+
+/** Resep terurut & tersaring, pembanding yang tidak peduli urutan. */
+function normalizeRecipe(items) {
+  return (Array.isArray(items) ? items : [])
+    .map((item) => ({ ingredientId: asString(item?.ingredientId), qty: asInt(item?.qty, 0) }))
+    .filter((item) => item.ingredientId.length > 0 && item.qty > 0)
+    .sort((a, b) => {
+      if (a.ingredientId !== b.ingredientId) return a.ingredientId < b.ingredientId ? -1 : 1;
+      return a.qty - b.qty;
+    });
+}
+
+function sameRecipe(a, b) {
+  const left = normalizeRecipe(a);
+  const right = normalizeRecipe(b);
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) => item.ingredientId === right[index].ingredientId && item.qty === right[index].qty
+    )
+  );
+}
+
+/**
+ * Patch untuk `--restore`: kembalikan `recipe`, `name`, `isActive`, dan
+ * `salePrice` tiap dokumen yang tercatat di backup dan berbeda dari state
+ * sekarang. Dokumen yang sudah tidak ada dilewati — skrip ini tidak pernah
+ * menghapus dokumen.
+ */
+export function buildRestorePatches(backup, state) {
+  const patches = [];
+
+  const currentIngredients = new Map((state.existingIngredients ?? []).map((ing) => [ing.id, ing]));
+  for (const recorded of backup.existingIngredients ?? []) {
+    const current = currentIngredients.get(recorded.id);
+    if (!current || current.name === recorded.name) continue;
+    patches.push({
+      path: `ingredients/${recorded.id}`,
+      updateMask: ['name'],
+      fields: { name: toFirestoreValue(recorded.name) },
+    });
+  }
+
+  const currentMenus = new Map((state.menus ?? []).map((menu) => [menu.id, menu]));
+  for (const recorded of backup.menus ?? []) {
+    const current = currentMenus.get(recorded.id);
+    if (!current) continue;
+    const updateMask = [];
+    const fields = {};
+    if (current.name !== recorded.name) {
+      updateMask.push('name');
+      fields.name = toFirestoreValue(recorded.name);
+    }
+    if (current.isActive !== recorded.isActive) {
+      updateMask.push('isActive');
+      fields.isActive = toFirestoreValue(recorded.isActive);
+    }
+    if (current.salePrice !== recorded.salePrice) {
+      updateMask.push('salePrice');
+      fields.salePrice = toFirestoreValue(recorded.salePrice);
+    }
+    if (!sameRecipe(current.recipe, recorded.recipe)) {
+      updateMask.push('recipe');
+      fields.recipe = toFirestoreValue(recorded.recipe ?? []);
+    }
+    if (updateMask.length > 0) {
+      patches.push({ path: `menu_items/${recorded.id}`, updateMask, fields });
+    }
+  }
+
+  return patches;
+}
+
+/**
+ * Dokumen yang tidak bisa dipulihkan otomatis: skrip ini tidak pernah
+ * menghapus dokumen, jadi bahan/menu yang baru dibuat `--apply` tetap ada.
+ */
+function unrestorableDocs(backup, state) {
+  const recordedIngredients = new Set((backup.existingIngredients ?? []).map((ing) => ing.id));
+  const recordedMenus = new Set((backup.menus ?? []).map((menu) => menu.id));
+  const currentIngredientIds = new Set((state.existingIngredients ?? []).map((ing) => ing.id));
+  const currentMenuIds = new Set((state.menus ?? []).map((menu) => menu.id));
+  const lines = [];
+
+  for (const ing of backup.existingIngredients ?? []) {
+    if (!currentIngredientIds.has(ing.id)) {
+      lines.push(`bahan hilang dari produksi, tidak bisa dipulihkan: ${ing.name} [${ing.id}]`);
+    }
+  }
+  for (const menu of backup.menus ?? []) {
+    if (!currentMenuIds.has(menu.id)) {
+      lines.push(`menu hilang dari produksi, tidak bisa dipulihkan: ${menu.name} [${menu.id}]`);
+    }
+  }
+  for (const ing of state.existingIngredients ?? []) {
+    if (!recordedIngredients.has(ing.id)) {
+      lines.push(`bahan baru, tidak dihapus (tidak ada di backup): ${ing.name} [${ing.id}]`);
+    }
+  }
+  for (const menu of state.menus ?? []) {
+    if (!recordedMenus.has(menu.id)) {
+      lines.push(`menu baru, tidak dihapus (tidak ada di backup): ${menu.name} [${menu.id}]`);
+    }
+  }
+  return lines;
+}
+
+/** `--restore <file>`: tulis balik field dari backup, lalu verifikasi baca ulang. */
+export async function runRestore(file, options = {}) {
+  let backup;
+  try {
+    backup = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    process.stderr.write(
+      `Tidak bisa membaca berkas backup ${file}: ` +
+        `${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 1;
+  }
+  if (!Array.isArray(backup?.existingIngredients) || !Array.isArray(backup?.menus)) {
+    process.stderr.write(
+      `${file} bukan berkas backup hasil --apply (existingIngredients/menus tidak ada).\n`
+    );
+    return 1;
+  }
+
+  const projectId = options.projectId ?? DEFAULT_PROJECT_ID;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const token = await getAccessToken(options);
+  const state = await readState(token, options);
+
+  for (const line of unrestorableDocs(backup, state)) {
+    process.stderr.write(`PERINGATAN: ${line}\n`);
+  }
+
+  const patches = buildRestorePatches(backup, state);
+  if (patches.length === 0) {
+    process.stdout.write('Tidak ada yang perlu dipulihkan: state sudah sama dengan backup (0 tulisan).\n');
+    return 0;
+  }
+
+  process.stdout.write(`Memulihkan ${patches.length} dokumen dari ${file}...\n`);
+  for (const patch of patches) {
+    process.stdout.write(`  PATCH ${patch.path} [${patch.updateMask.join(', ')}]\n`);
+    try {
+      await sendPatch({ token, projectId, patch, fetchImpl });
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
+
+  const after = await readState(token, options);
+  const remaining = buildRestorePatches(backup, after);
+  if (remaining.length > 0) {
+    process.stderr.write(
+      `Verifikasi restore GAGAL: ${remaining.length} dokumen masih berbeda dari backup:\n` +
+        `${remaining.map((patch) => `  ${patch.path} [${patch.updateMask.join(', ')}]`).join('\n')}\n`
+    );
+    return 1;
+  }
+
+  process.stdout.write(
+    `Verifikasi restore OK: ${patches.length} dokumen kembali seperti kondisi backup.\n`
+  );
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
 const USAGE = `Pakai: node scripts/seed-resep-firestore.mjs [opsi]
 
-  (tanpa opsi)   dry-run: cetak rencana, tidak menulis apa pun
-  -h, --help     tampilkan bantuan
+  (tanpa opsi)      dry-run: cetak rencana, tidak menulis apa pun
+  --apply           backup state, tulis rencana (PATCH), lalu verifikasi
+  --restore <file>  pulihkan recipe/name/isActive/salePrice dari berkas backup
+  -h, --help        tampilkan bantuan
 
-Mode --apply belum ada di tahap ini (menulis = Task 4).
+Semua tulisan memakai PATCH + updateMask sempit: hanya field yang berubah.
+Skrip ini tidak pernah menghapus dokumen dan tidak melakukan retry otomatis.
 `;
 
 /** Kesalahan pemakaian CLI: pesan + usage, keluar kode 1. */
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const options = { apply: false, help: false };
-  for (const arg of argv) {
+  const options = { apply: false, restore: null, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
     switch (arg) {
       case '--apply':
         options.apply = true;
         break;
+      case '--restore': {
+        const file = argv[i + 1];
+        if (!file || file.startsWith('--')) {
+          throw new UsageError('--restore butuh path berkas backup');
+        }
+        options.restore = file;
+        i += 1;
+        break;
+      }
       case '--help':
       case '-h':
         options.help = true;
@@ -455,6 +916,9 @@ function parseArgs(argv) {
       default:
         throw new UsageError(`Argumen tidak dikenal: ${arg}`);
     }
+  }
+  if (options.apply && options.restore) {
+    throw new UsageError('--apply dan --restore tidak bisa dipakai bersamaan');
   }
   return options;
 }
@@ -475,13 +939,8 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     process.stdout.write(USAGE);
     return 0;
   }
-  if (parsed.apply) {
-    process.stderr.write(
-      'Mode --apply belum diimplementasikan di tahap ini. ' +
-        'Jalankan tanpa argumen untuk dry-run.\n'
-    );
-    return 1;
-  }
+  if (parsed.restore) return runRestore(parsed.restore, options);
+  if (parsed.apply) return runApply(options);
 
   const token = await getAccessToken(options);
   const state = await readState(token, options);

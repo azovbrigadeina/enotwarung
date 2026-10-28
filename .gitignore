@@ -13,5 +13,8 @@ next-env.d.ts
 # Production export Firestore (migration/); jangan commit.
 migration/
 
+# Backup state sebelum `--apply` (snapshot data produksi); jangan commit.
+backup/
+
 # Artefak superpowers (ledger/plan workspace lokal).
 .superpowers/

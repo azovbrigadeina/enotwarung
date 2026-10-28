@@ -304,12 +304,6 @@ describe('main — argumen', () => {
     }
   }
 
-  it('menolak --apply dengan pesan belum diimplementasikan', async () => {
-    const { code, text } = await captureStderr(() => main(['--apply']));
-    expect(code).toBe(1);
-    expect(text).toContain('belum diimplementasikan');
-  });
-
   it('menolak argumen tak dikenal dengan pesan pakai', async () => {
     const { code, text } = await captureStderr(() => main(['--tulis']));
     expect(code).toBe(1);
