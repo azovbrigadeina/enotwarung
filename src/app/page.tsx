@@ -3698,7 +3698,7 @@ export default function WarungMakEnotPage() {
                           no: '1',
                           title: 'Owner Daftarkan Bahan',
                           who: 'Owner',
-                          desc: 'Tab 🧂 Kelola Bahan Baku → isi nama bahan + satuannya → simpan.',
+                          desc: 'Tab 🍽️ Menu & Harga → panel 🧂 Kelola Bahan Baku → isi nama bahan + satuannya → simpan.',
                           warning: null,
                           color: 'border-[#2563EB] bg-white',
                         },
@@ -3714,7 +3714,7 @@ export default function WarungMakEnotPage() {
                           no: '3',
                           title: 'Owner Isi Stok Awal',
                           who: 'Owner, saat buka shift',
-                          desc: 'Hitungan fisik bahan di dapur, diisi di form buka shift SEBELUM menekan Buka Shift.',
+                          desc: 'Hitungan fisik bahan di dapur, diisi di form buka shift SEBELUM menekan tombol buka shift ("🔓 Buka Shift Baru" / "🔓 Buka Shift").',
                           warning:
                             'Hitung semua bahan SEBELUM menekan Buka Shift. Angka stok awal tidak bisa diubah setelah shift dibuka.',
                           color: 'border-amber-300 bg-white',
@@ -3767,7 +3767,7 @@ export default function WarungMakEnotPage() {
                     </p>
                     <ol className="space-y-3 text-sm text-[#0F172A]">
                       {[
-                        'Buka tab 🧂 Kelola Bahan Baku, cari bahan yang ingin diatur, lalu tekan tombol "Pilih untuk mapping" di sebelahnya.',
+                        'Buka tab 🍽️ Menu & Harga, lalu panel 🧂 Kelola Bahan Baku. Cari bahan yang ingin diatur, tekan tombol "Pilih untuk mapping" di sebelahnya.',
                         'Centang menu yang memakai bahan itu. Menu yang namanya mengandung nama bahan otomatis tercentang sebagai saran — saran itu hanya bantuan, wajib diperiksa satu per satu karena bisa salah centang.',
                         'Isi jumlah per porsi untuk tiap menu yang dicentang. Angka ini untuk 1 porsi, bukan jumlah yang dipakai sepanjang hari itu.',
                         'Tekan "💾 Simpan Mapping Bahan". Ulangi untuk bahan berikutnya.',
@@ -3783,14 +3783,20 @@ export default function WarungMakEnotPage() {
                     </ol>
 
                     <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold leading-relaxed text-[#D97706]">
-                      📊 Angka <strong>X/Y menu terpetakan</strong> di kanan atas
-                      panel berarti: dari semua menu aktif, sekian menu sudah
-                      punya minimal satu bahan. Angka ini{' '}
-                      <strong>tidak akan pernah 100%</strong> — es teh, es kopi,
-                      es kosong, dan telur asin memang tanpa bahan, jadi selalu
-                      terhitung belum. Angka ini juga <strong>bukan</strong> tanda
-                      resepnya benar: menu yang baru punya 1 dari 3 bahan tetap
-                      terhitung selesai.
+                      <p>
+                        📊 Angka <strong>X/Y menu terpetakan</strong> (di panel
+                        🔗 Mapping Resep per Bahan) menghitung menu aktif yang
+                        sudah punya minimal satu bahan. Angka ini{' '}
+                        <strong>tidak akan pernah 100%</strong> — es teh, es
+                        kopi, es kosong, dan telur asin memang tanpa bahan, jadi
+                        selalu terhitung belum.
+                      </p>
+                      <p className="mt-2">
+                        Punya minimal satu bahan <strong>bukan</strong> berarti
+                        resepnya benar: menu yang baru terisi 1 dari 3 bahan tetap
+                        terhitung selesai. Periksa centangnya, jangan hanya
+                        melihat angkanya.
+                      </p>
                     </div>
 
                     <div className="mt-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs font-semibold leading-relaxed text-[#2563EB]">
@@ -3886,12 +3892,12 @@ export default function WarungMakEnotPage() {
                             [
                               'Selisih hanya di satu shift',
                               'Salah hitung fisik',
-                              'Hitung ulang bila shift masih terbuka (hanya hitungan fisik, bukan resep); bila sudah diajukan, laporkan ke Owner untuk diperbaiki setelah shift ditutup',
+                              'Hitung ulang bila shift masih terbuka; bila sudah diajukan, lapor Owner (perbaikan setelah shift ditutup).',
                             ],
                             [
                               'Semua bahan bertanda —',
                               'Stok awal tidak diisi saat buka shift',
-                              'Lapor Owner; ini tidak bisa diperbaiki di tengah shift, perbaikan dilakukan setelah shift ditutup',
+                              'Lapor Owner. Stok awal shift ini tidak bisa diubah lagi — pastikan hitungan terisi saat membuka shift berikutnya.',
                             ],
                           ].map(([look, cause, action]) => (
                             <tr
