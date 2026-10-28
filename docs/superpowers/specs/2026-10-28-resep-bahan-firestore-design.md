@@ -188,22 +188,54 @@ Aturan yang dipakai:
 ## Pertanyaan yang masih terbuka
 
 1. 8 menu tanpa rasa jelas (`Indomie Rebus`, `Indomi Rebus Nasi Putih +Telur`,
-   `Minas …` ×5, `Mi nas + telur`) memakai Indomie rasa apa?
-2. `Nasi goreng dobel + telur` = 1 atau 2 telur?
-3. `Teh Panas` (Rp 5.000) — teh tawar atau teh manis? Saat ini **tidak**
-   dipetakan ke gula putih (hanya `Teh Hangat` dan `Teh Manis Panas (Bungkus)`
-   yang dianggap manis).
-4. Angka gram di atas sudah benar?
+   `Minas …` ×5, `Mi nas + telur`) memakai Indomie rasa apa? — **Owner
+   2026-10-28: dibiarkan dulu**, tidak dipetakan sampai rasanya ditentukan.
+2. `Nasi goreng dobel + telur` = 1 atau 2 telur? — **Owner 2026-10-28: 1
+   telur** (dobel merujuk nasinya; nasi tidak punya bahan).
+3. `Teh Panas` (Rp 5.000) — teh tawar atau teh manis? — **Owner 2026-10-28:
+   teh manis**, jadi dipetakan ke Gula Putih 10 g.
+4. Angka gram di atas sudah benar? — belum dikonfirmasi ulang; nilai berlaku
+   10 g per gelas kopi/teh manis.
 
 ## Verifikasi
 
 - `--dry-run` dibaca owner: tabel menu → bahan cocok dengan daftar owner.
 - Setelah `--apply`: skrip membaca ulang dan mencetak ringkasan
-  (21 bahan, 75 menu berisi resep, 3 resep diperbaiki, 3 menu nonaktif).
+  (21 bahan, 73 menu aktif berisi resep, 3 resep diperbaiki, 3 menu nonaktif).
 - Cek manual di UI: Owner → Kelola Bahan Baku (21 bahan) dan indikator cakupan
   resep naik; buka shift dengan stok ayam, jual Pecel Ayam, cek rekon.
 - `npx tsc --noEmit` & `npm test` tidak terpengaruh (tidak ada kode app yang
   berubah).
+
+## Hasil eksekusi (2026-10-28)
+
+Dry-run produksi disetujui owner, lalu `--apply` dijalankan.
+
+- Backup: `backup/resep-2026-10-28T05:59:15.631Z.json` (23.573 byte, berisi
+  `existingIngredients` + `menus` + `salesCount` sebelum perubahan; folder
+  `backup/` di-`.gitignore`, tidak ikut repo).
+- `--apply` menulis **91 perubahan** lalu verifikasi otomatis lolos:
+  `Verifikasi OK: 91 perubahan tertulis, rencana ulang kosong (0 perubahan).`
+  - 14 bahan baru (Ayam Kampung, Daging, Cup Es, Lontong, Kopi + Gula,
+    Gula Putih, Kopi Non Gula, Telur Rebus, Telur Bebek, Indomie Goreng,
+    Indomie Rendang, Indomie Soto, Indomie Kari Ayam, Aqua 600 ml)
+  - 2 rename (`Telur` → `Telur Mentah`, `Ayan Sop` → `Ayam Sop`)
+  - 70 resep menu ditulis
+  - 1 resep dikosongkan (`Nasi Goreng Tanpa Telur`)
+  - 3 menu dinonaktifkan (`Indomie kari +telur`, `Indomo rendang doble +telur`,
+    `Indomi kari + telur`) — tidak ada dokumen yang dihapus
+  - 1 harga diperbaiki (`Indomi rendang + telur`: Rp 150.000 → Rp 15.000)
+- Idempotensi dibuktikan dengan dry-run ulang setelah apply:
+  `21 ada, 0 baru, 0 rename` / `0 resep diset, 0 dikosongkan, 0 nonaktif,
+  0 harga` — sisa hanya 8 menu `pendingFlavor`.
+- Verifikasi independen (baca dokumen mentah via REST): 21 bahan dengan
+  nama/satuan/`sortOrder` 1–21 benar; `Nasi Goreng Tanpa Telur` → `recipe: []`;
+  `Teh Panas` → `ing-gula-putih` 10 g; `Lontong Sayur Telur Dobel` → lontong 1
+  + telur rebus 2; `Nasi Gemuk + Telur` → telur rebus 1 (resep salah ditimpa);
+  `Kopi Hitam Manis` → `ing-kopi-gula` 10 g; `Es Kopi Saset` → `ing-cup-es` 1;
+  `Kopi Hitam Pahit` → `ing-kopi-non-gula` 10 g; 3 menu kembar `isActive=false`.
+- Sisa pekerjaan (bukan blocker): 8 menu `Minas`/`Indomie Rebus` masih tanpa
+  resep sampai owner menentukan rasanya.
 
 ## Rollback
 
