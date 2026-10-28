@@ -74,5 +74,7 @@ export function formatDryRun(input: {
   plan: Plan;
   existingIngredients?: FirestoreStateIngredient[];
   menus?: FirestoreStateMenu[];
+  /** `false` = tanpa baris penutup "Dry-run: 0 tulisan. Jalankan dengan --apply…". */
+  closingLine?: boolean;
 }): string;
 export function main(argv?: string[], options?: SeedOptions): Promise<number>;

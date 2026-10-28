@@ -179,6 +179,59 @@ function seedDb(): Db {
 }
 
 /**
+ * Keadaan produksi tiruan dengan keenam kategori perubahan terisi, jumlahnya
+ * berbeda-beda supaya ringkasan per kategori bisa dibandingkan persis.
+ * 2 bahan baru, 2 rename, 4 resep ditulis, 3 clear, 1 nonaktif, 1 harga.
+ */
+function mixedDb(): Db {
+  const db = seedDb();
+  // Dua bahan katalog belum ada di produksi → 2 bahan baru.
+  db.ingredients = db.ingredients.filter(
+    (doc) => doc.id !== 'ing-aqua-600ml' && doc.id !== 'ing-indomie-soto'
+  );
+  // Dua salah ketik legacy → 2 rename.
+  const ayamSop = db.ingredients.find((doc) => doc.id === AYAM_SOP_ID) as Doc;
+  ayamSop.fields.name = str('Ayan Sop');
+  const telur = db.ingredients.find((doc) => doc.id === INGREDIENTS[2].id) as Doc;
+  telur.fields.name = str('Telur');
+
+  const resepAyam = {
+    arrayValue: {
+      values: [{ mapValue: { fields: { ingredientId: str(AYAM_ID), qty: int(1) } } }],
+    },
+  };
+
+  db.menu_items.push(
+    // Resep pernah diisi, seharusnya tanpa bahan → 3 clear.
+    {
+      id: 'm2',
+      fields: { name: str('Es Teh Manis'), salePrice: int(3000), isActive: bool(true), recipe: resepAyam },
+    },
+    {
+      id: 'm4',
+      fields: { name: str('Telur Asin'), salePrice: int(5000), isActive: bool(true), recipe: resepAyam },
+    },
+    {
+      id: 'm5',
+      fields: { name: str('Es Kosong'), salePrice: int(2000), isActive: bool(true), recipe: resepAyam },
+    },
+    // Menu aktif tanpa resep → 4 resep ditulis (bersama m1 & m7 & menu typo).
+    { id: 'm3', fields: { name: str('Pecel Ayam Bebek'), salePrice: int(25000), isActive: bool(true) } },
+    // Menu salah ketik (ID sama dengan TYPO_MENU_ID di recipe-plan.mjs) → 1 nonaktif.
+    {
+      id: 'fdac3984-c819-44c5-9637-6ea9d8115097',
+      fields: { name: str('Indomi kari + telur'), salePrice: int(15000), isActive: bool(true) },
+    },
+    // Harga salah tulis → 1 harga.
+    {
+      id: 'm7',
+      fields: { name: str('Indomi rendang + telur'), salePrice: int(150000), isActive: bool(true) },
+    }
+  );
+  return db;
+}
+
+/**
  * `fetch` palsu: melayani tukar token OAuth dan Firestore GET/PATCH terhadap
  * `db`. PATCH hanya mengubah field yang disebut `updateMask.fieldPaths`,
  * persis seperti Firestore — jadi tes bisa membuktikan mask-nya sempit.
@@ -223,10 +276,14 @@ function makeFetch(db: Db, calls: Call[], hooks: FetchHooks = {}): typeof fetch 
       if (hooks.failPatchAt === patchCount) {
         return new Response('INTERNAL', { status: 500 });
       }
-      const doc = docs.find((entry) => entry.id === id);
-      if (!doc) return new Response('NOT_FOUND', { status: 404 });
+      const parsed = JSON.parse(call.body ?? '{}') as { fields?: Fields };
+      let doc = docs.find((entry) => entry.id === id);
+      // PATCH ke dokumen yang belum ada = membuat dokumen (perilaku Firestore).
+      if (!doc) {
+        doc = { id, fields: {} };
+        docs.push(doc);
+      }
       if (!hooks.noMutation) {
-        const parsed = JSON.parse(call.body ?? '{}') as { fields?: Fields };
         for (const field of call.mask) {
           doc.fields[field] = parsed.fields?.[field];
         }
@@ -375,6 +432,37 @@ describe('main --apply', () => {
     expect(code).toBe(1);
     expect(stderr).toContain('Verifikasi GAGAL');
     expect(stderr).toContain('Pecel Ayam Nasi Putih');
+  });
+
+  it('pesan verifikasi gagal tidak menyarankan --apply', async () => {
+    const db = seedDb();
+    const calls: Call[] = [];
+    const fetchImpl = makeFetch(db, calls, { noMutation: true });
+
+    const { code, stderr } = await run(['--apply'], options(fetchImpl));
+
+    expect(code).toBe(1);
+    expect(stderr).toContain('Verifikasi GAGAL');
+    // Kegagalan ini terjadi SETELAH --apply; baris penutup dry-run akan
+    // menyesatkan operator ("jalankan dengan --apply").
+    expect(stderr).not.toContain('Jalankan dengan --apply');
+    expect(stderr).not.toContain('Dry-run: 0 tulisan');
+  });
+
+  it('mencetak ringkasan per kategori sebelum PATCH pertama', async () => {
+    const db = mixedDb();
+    const calls: Call[] = [];
+
+    const { code, stdout } = await run(['--apply'], options(makeFetch(db, calls)));
+
+    expect(code).toBe(0);
+    const summary = '2 bahan baru, 2 rename, 4 resep ditulis, 3 clear, 1 nonaktif, 1 harga';
+    // Satu baris utuh, label & urutan persis seperti yang dibandingkan operator.
+    expect(stdout.split('\n')).toContain(summary);
+    // Sudah tercetak sebelum PATCH pertama: run yang berhenti di tengah tetap
+    // memperlihatkan apa yang sedang ditulis.
+    expect(stdout.indexOf(summary)).toBeLessThan(stdout.indexOf('PATCH '));
+    expect(calls.some((call) => call.method === 'PATCH')).toBe(true);
   });
 
   it('tidak menulis apa pun bila rencana sudah kosong (idempoten)', async () => {

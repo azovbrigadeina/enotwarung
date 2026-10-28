@@ -288,6 +288,20 @@ describe('formatDryRun', () => {
       true
     );
   });
+
+  it('bisa mencetak rencana tanpa baris penutup dry-run', () => {
+    const tanpaPenutup = formatDryRun({
+      plan,
+      existingIngredients: [],
+      menus: [],
+      closingLine: false,
+    });
+    // Dipakai saat verifikasi `--apply` gagal: menyarankan --apply menyesatkan.
+    expect(tanpaPenutup).not.toContain('Jalankan dengan --apply');
+    // Isi rencana tetap lengkap.
+    expect(tanpaPenutup).toContain('Nasi Goreng Ayam');
+    expect(tanpaPenutup).toContain('Indomie Rebus');
+  });
 });
 
 // ---------- CLI ----------

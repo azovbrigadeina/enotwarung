@@ -381,8 +381,17 @@ function section(lines, title, entries) {
 /**
  * Susun teks dry-run untuk owner. Fungsi murni (tanpa I/O) supaya bisa diuji
  * dan supaya jelas tidak ada efek samping.
+ *
+ * `closingLine: false` menghilangkan baris penutup "Dry-run: 0 tulisan.
+ * Jalankan dengan --apply untuk menulis." — dipakai saat mencetak sisa rencana
+ * setelah verifikasi `--apply` gagal, karena di sana saran itu menyesatkan.
  */
-export function formatDryRun({ plan, existingIngredients = [], menus = [] }) {
+export function formatDryRun({
+  plan,
+  existingIngredients = [],
+  menus = [],
+  closingLine = true,
+}) {
   const labels = ingredientLabels(existingIngredients);
   const activeMenus = menus.filter((menu) => menu?.isActive).length;
   const lines = [];
@@ -449,8 +458,10 @@ export function formatDryRun({ plan, existingIngredients = [], menus = [] }) {
     plan.pendingFlavor.map((name) => `? ${name}`)
   );
 
-  lines.push('');
-  lines.push('Dry-run: 0 tulisan. Jalankan dengan --apply untuk menulis.');
+  if (closingLine) {
+    lines.push('');
+    lines.push('Dry-run: 0 tulisan. Jalankan dengan --apply untuk menulis.');
+  }
   return lines.join('\n') + '\n';
 }
 
@@ -604,6 +615,22 @@ function planChangeCount(plan) {
   );
 }
 
+/**
+ * Ringkasan per kategori yang dicetak SEBELUM PATCH pertama, supaya operator
+ * bisa membandingkannya dengan angka yang diharapkan dan tetap melihat apa
+ * yang sedang ditulis bila run berhenti di tengah.
+ */
+function formatApplySummary(plan) {
+  return (
+    `${plan.ingredients.create.length} bahan baru, ` +
+    `${plan.ingredients.rename.length} rename, ` +
+    `${plan.menus.setRecipe.length} resep ditulis, ` +
+    `${plan.menus.clearRecipe.length} clear, ` +
+    `${plan.menus.deactivate.length} nonaktif, ` +
+    `${plan.menus.reprice.length} harga`
+  );
+}
+
 function planFor(state) {
   return buildPlan({
     existingIngredients: state.existingIngredients,
@@ -668,6 +695,7 @@ export async function runApply(options = {}) {
   // `--restore` masih punya keadaan awal.
   const backupFile = writeBackup({ state, projectId, backupDir: options.backupDir });
   process.stdout.write(`Backup state sebelum perubahan: ${backupFile}\n`);
+  process.stdout.write(`${formatApplySummary(plan)}\n`);
   process.stdout.write(`Menulis ${patches.length} perubahan (PATCH + updateMask sempit)...\n`);
 
   for (const patch of patches) {
@@ -695,6 +723,8 @@ export async function runApply(options = {}) {
         plan: remaining,
         existingIngredients: after.existingIngredients,
         menus: after.menus,
+        // Ini pesan kegagalan setelah --apply: baris "jalankan dengan --apply" menyesatkan.
+        closingLine: false,
       })
     );
     process.stderr.write(`Backup: ${backupFile}\n`);
