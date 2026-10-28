@@ -1,18 +1,17 @@
 # Desain: Isi Stok Bahan & Resep Menu di Firestore (produksi)
 
 Tanggal: 2026-10-28
-Status: menunggu persetujuan
+Status: **selesai dieksekusi** (91 tulisan di Firestore produksi; lihat "Hasil eksekusi")
 Terkait: `2026-10-26-rekon-bahan-baku-design.md` (fitur rekon sudah ada)
 
 ## Intent
 
 Owner memberi daftar 21 bahan baku beserta menu yang memakainya. Data itu harus
-masuk ke produksi supaya rekon bahan per shift bisa dipakai. Produksi saat ini
-**masih Firestore** (frontend `enot-warung.web.app` = build Firestore); cutover
-PHP+MySQL masih *pending* menunggu deploy API. Karena skrip migrasi yang sudah
-ada (`scripts/migrate-firestore-to-mysql.mjs`) ikut mengekspor koleksi
-`ingredients` dan kolom `menu_items.recipe`, data yang masuk Firestore sekarang
-otomatis terbawa saat cutover nanti.
+masuk ke produksi supaya rekon bahan per shift bisa dipakai. Produksi adalah
+**Firestore** (frontend `enot-warung.web.app` = build Firestore). Cutover
+PHP+MySQL **diarsipkan** pada 2026-10-28 (lihat
+`docs/arsip/2026-10-28-selfhost-mysql.md`), jadi Firestore adalah satu-satunya
+target.
 
 ## Kondisi produksi saat ini (hasil audit 2026-10-28)
 
@@ -51,8 +50,7 @@ otomatis terbawa saat cutover nanti.
 Alternatif yang dipertimbangkan:
 - **Klik manual di UI** — paling aman tapi 21 bahan × puluhan menu, rawan salah
   dan tidak bisa diulang.
-- **SQL ke MySQL** — belum bisa: API produksi `api.enot-warung.my.id` masih
-  kosong (Index of /), MySQL belum ada.
+- **SQL ke MySQL** — tidak dipakai: cutover PHP/MySQL diarsipkan 2026-10-28.
 - **Skrip REST Firestore dengan service account (dipilih)** — divalidasi
   skrip, bisa dry-run, idempoten, ada backup sebelum menulis, dan jalan
   langsung ke produksi.
