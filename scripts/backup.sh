@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Backup Firestore + source code Warung Mak Enot ke folder lokal.
 # Pakai: ./scripts/backup.sh
-# Kredensial: /tmp/opencode/sa.json (lihat AGENTS.md bila perlu dibuat ulang)
+# Kredensial: /tmp/opencode/sa.json
+# (cara membuatnya: docs/DOKUMENTASI.md §9)
 set -euo pipefail
 
 DEST="${BACKUP_DIR:-$HOME/Documents/Backup-Enot}"

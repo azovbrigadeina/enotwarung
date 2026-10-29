@@ -38,7 +38,8 @@ src/
   lib/firebase-client.ts    # konfigurasi Firebase web
   lib/icon-presets.ts       # ikon menu (SVG data URI)
 firestore.rules             # aturan keamanan Firestore
-scripts/seed-firestore.mjs  # seed awal (user, menu, settings)
+scripts/seed-resep-firestore.mjs # seed bahan + resep menu (dry-run default)
+scripts/backup.sh         # backup source code + Firestore
 public/manifest.json        # PWA (orientation: any)
 ```
 
@@ -241,21 +242,50 @@ firebase deploy --only firestore:rules --project enot-warung
 
 ## 9. Utilitas admin (scripts)
 
-Jalankan dengan service account di `/tmp/opencode/sa.json`:
+Tidak ada lagi skrip Python. Semua yang tersisa berbentuk `.mjs` di
+`scripts/`, plus satu skrip shell untuk backup.
+
+**Autentikasi.** Dua cara, tergantung skripnya:
+
+- `seed-resep-firestore.mjs` memakai *Application Default Credentials*:
+  ```bash
+  gcloud auth application-default login
+  ```
+- `export-firestore.mjs`, `restore-firestore.mjs`, dan `backup.sh` memakai
+  kunci service account (JSON). `backup.sh` membaca `$SA_KEY` (bawaan
+  `/tmp/opencode/sa.json`); dua skrip lain menerima path kunci sebagai
+  argumen pertama.
+
+Membuat kunci itu (sekali saja, lalu simpan salinannya di luar repo):
 
 ```bash
-# buat kredensial baru bila /tmp dibersihkan
+# lihat service account yang tersedia di project
+gcloud iam service-accounts list --project=enot-warung
+
 gcloud iam service-accounts keys create /tmp/opencode/sa.json \
-  --iam-account=render-warung-runtime@enot-warung.iam.gserviceaccount.com \
+  --iam-account=<AKUN>@enot-warung.iam.gserviceaccount.com \
   --project=enot-warung
 ```
 
-| Script | Fungsi |
-|---|---|
-| `scripts/seed-firestore.mjs` | seed user/menu/settings awal |
-| `reset-data.py` (tmp) | hapus transaksi & buku (menu dipertahankan) + backup JSON |
-| `import-menu.py` (tmp) | impor CSV menu + kategori + ikon |
-| `list-books.py` / `verify-menu.py` (tmp) | inspeksi data |
+`<AKUN>` = service account yang punya akses Firestore di project itu.
+`/tmp` bisa dibersihkan sistem — simpan salinan kuncinya di tempat aman,
+dan jangan pernah commit (berkas `serviceAccountKey.json` dan
+`*-firebase-adminsdk*.json` sudah di-`.gitignore`).
+
+| Script | Fungsi | Pemakaian |
+|---|---|---|
+| `seed-resep-firestore.mjs` | isi 21 bahan + resep menu | `node scripts/seed-resep-firestore.mjs` (dry-run), `--apply`, `--restore <file>` |
+| `export-firestore.mjs` | ekspor semua koleksi ke JSON | `node scripts/export-firestore.mjs <sa.json> <out.json>` |
+| `restore-firestore.mjs` | pulihkan dari JSON | `node scripts/restore-firestore.mjs <sa.json> <backup.json> [--wipe]` |
+| `backup.sh` | backup source + Firestore | `./scripts/backup.sh` → `~/Documents/Backup-Enot` (`BACKUP_DIR` untuk mengubah) |
+| `generate-version.mjs` | tulis `APP_VERSION` | otomatis lewat hook `prebuild` |
+
+**`seed-resep-firestore.mjs --apply` adalah seed SATU KALI.** Menjalankannya
+lagi akan menimpa resep yang sudah diedit owner di UI. Dry-run (tanpa
+`--apply`) hanya membaca, tidak menulis apa pun.
+
+**`restore-firestore.mjs --wipe` mengosongkan koleksi lebih dulu.** Tanpa
+flag itu, data yang ada digabung dengan isi backup.
 
 Selalu buat **backup JSON** sebelum menghapus data.
 
@@ -281,9 +311,8 @@ Firestore **tidak punya tombol "download database"** di console. Ada 3 cara:
 
 ```bash
 # 1) Pastikan kredensial service account ada
-gcloud iam service-accounts keys create /tmp/opencode/sa.json \
-  --iam-account=render-warung-runtime@enot-warung.iam.gserviceaccount.com \
-  --project=enot-warung
+#    (cara membuatnya: lihat §9)
+ls -l /tmp/opencode/sa.json
 
 # 2) Jalankan backup (source code + seluruh Firestore)
 ./scripts/backup.sh
@@ -330,6 +359,7 @@ billing. Untuk Spark, gunakan cara A.
 
 ### Catatan keamanan
 
-- `source.tar.gz` berisi `.env.local` (AUTH_SECRET) → jangan dibagikan.
+- `source.tar.gz` berisi `.env.local` dan `AGENTS.md` → keduanya cuma catatan,
+  bukan kredensial, tapi tetap jangan dibagikan tanpa alasan.
 - `firestore.json` berisi hash PIN dan data keuangan → perlakukan sebagai rahasia.
 - Script men-set permission folder `700` dan file `600` otomatis.
