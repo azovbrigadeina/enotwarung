@@ -6,6 +6,11 @@ import {
   useIdleTimeout,
 } from '@/components/IdleTimeoutProvider';
 import * as ledger from '@/lib/client-ledger';
+import { bookStatusSignature, booksNeedRefetch, upsertById } from '@/lib/ledger-state';
+import {
+  ingredientReconciliationFromBook,
+  menuSalesReportFromTransactions,
+} from '@/lib/book-summary';
 import { APP_VERSION } from '@/app/version';
 import { isExpenseMovement } from '@/domain/accounting-math';
 import type { SessionUser } from '@/lib/client-ledger';
@@ -436,6 +441,9 @@ export default function WarungMakEnotPage() {
     };
   });
   const [txFilterLoading, setTxFilterLoading] = useState<boolean>(false);
+  // Status tombol "Segarkan" (anti tekan ganda) + waktu data terakhir dimuat.
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   // Filter rekap penjualan per menu (default: semua waktu)
   const [salesReportFilter, setSalesReportFilter] = useState<{
     day: string;
@@ -652,6 +660,14 @@ export default function WarungMakEnotPage() {
   }, []);
 
   const userRef = useRef<SessionUser | null>(null);
+  // Sidik jari status buku harian terakhir yang sudah dimuat: dipakai listener
+  // realtime agar checkout (yang hanya mengubah angka rekap) tidak memicu
+  // muat ulang penuh di semua perangkat.
+  const bookStatusRef = useRef<string>('');
+  // True bila ada nota/kas baru dari perangkat lain yang belum tercermin di
+  // riwayat lintas buku. Disetel oleh listener (murah), dipakai saat tab
+  // dashboard/Transaksi dibuka (mahal) — bukan langsung saat checkout.
+  const historyDirtyRef = useRef<boolean>(false);
   useEffect(() => {
     userRef.current = user;
   }, [user]);
@@ -680,6 +696,29 @@ export default function WarungMakEnotPage() {
     []
   );
 
+  const mapCashMovement = useCallback(
+    (m: ledger.CashMovementRecord): CashMovementRecord => ({
+      id: m.id,
+      dailyBookId: m.dailyBookId,
+      type: m.type,
+      source: m.source,
+      category: m.category,
+      amount: m.amount,
+      notes: m.notes,
+      createdByUserId: m.createdByUserId,
+      createdByName: m.createdByName,
+      createdAt: new Date(m.createdAtMs).toISOString(),
+    }),
+    []
+  );
+
+  /**
+   * Muat ulang seluruh riwayat lintas buku (semua shift) untuk filter
+   * Hari/Bulan/Tahun dan dashboard Owner. Ini pembacaan MAHAL (±400 dokumen),
+   * jadi hanya dipanggil saat login dan saat layar riwayat benar-benar dibuka.
+   * Aksi kasir tidak memanggilnya lagi — cukup menyisipkan hasil aksinya ke
+   * daftar di layar lewat `applyTransactionToHistory`.
+   */
   const refreshAllTransactions = useCallback(async () => {
     setTxFilterLoading(true);
     try {
@@ -688,26 +727,32 @@ export default function WarungMakEnotPage() {
         ledger.listAllCashMovements(),
       ]);
       setAllTransactions(all.map(mapTransaction).reverse());
-      setAllCashMovements(
-        moves.map((m) => ({
-          id: m.id,
-          dailyBookId: m.dailyBookId,
-          type: m.type,
-          source: m.source,
-          category: m.category,
-          amount: m.amount,
-          notes: m.notes,
-          createdByUserId: m.createdByUserId,
-          createdByName: m.createdByName,
-          createdAt: new Date(m.createdAtMs).toISOString(),
-        }))
-      );
+      setAllCashMovements(moves.map(mapCashMovement));
     } catch (err) {
       console.error('Gagal memuat riwayat transaksi:', err);
     } finally {
       setTxFilterLoading(false);
     }
-  }, [mapTransaction]);
+  }, [mapCashMovement, mapTransaction]);
+
+  /**
+   * Sisipkan transaksi ke riwayat di layar tanpa membaca ulang server.
+   * Id yang sama diganti di tempat (mis. pembatalan), id baru masuk paling atas.
+   */
+  const applyTransactionToHistory = useCallback(
+    (tx: ledger.TransactionRecord) => {
+      setAllTransactions((prev) => upsertById(prev, mapTransaction(tx)));
+    },
+    [mapTransaction]
+  );
+
+  /** Sisipkan catatan kas baru ke daftar kas tanpa membaca ulang server. */
+  const applyCashMovementToHistory = useCallback(
+    (movement: ledger.CashMovementRecord) => {
+      setAllCashMovements((prev) => upsertById(prev, mapCashMovement(movement)));
+    },
+    [mapCashMovement]
+  );
 
   const toDailyBook = useCallback(
     (b: ledger.DailyBookRecord): DailyBook => ({
@@ -746,13 +791,16 @@ export default function WarungMakEnotPage() {
     ) => {
       const currentUser = userOverride !== undefined ? userOverride : userRef.current;
       try {
-        const [settings, cats, menu, books, ings] = await Promise.all([
-          ledger.getStoreSettings(),
-          ledger.listCategories(),
-          ledger.listMenuItems(),
+        // Katalog diambil lewat cache (1 read dokumen versi saat cache sah),
+        // bukan 137 dokumen menu + foto base64 setiap kali.
+        const [catalog, books] = await Promise.all([
+          ledger.loadCatalog(),
           ledger.listDailyBooks(),
-          ledger.listIngredients(),
         ]);
+        const settings = catalog.storeSettings;
+        const cats = catalog.categories;
+        const menu = catalog.menuItems;
+        const ings = catalog.ingredients;
 
         if (isLoggingOutRef.current) {
           return;
@@ -784,7 +832,9 @@ export default function WarungMakEnotPage() {
         setCashMovements([]);
         setMenuSalesReport([]);
         setIngredientRecon([]);
-        setAuditLogs([]);
+        // Audit log TIDAK dihapus di sini: dimuat terpisah saat tab Transaksi
+        // dibuka, supaya tidak ikut terunduh di setiap aksi kasir.
+        bookStatusRef.current = bookStatusSignature(books);
 
         const activeOpen = books.find(
           (b) => b.status === 'open' || b.status === 'menunggu_konfirmasi'
@@ -819,38 +869,24 @@ export default function WarungMakEnotPage() {
             setActualIngredientsInput({});
           }
 
-          const [txs, movements, salesReport, recon] = await Promise.all([
+          // Ambil daftar nota SEKALI, lalu hitung rekap menu & rekap bahan di
+          // klien. Dulu ketiganya memanggil Firestore sendiri-sendiri: daftar
+          // nota terunduh 3x dan daftar shift 2x (±60% read terbuang).
+          const [txs, movements] = await Promise.all([
             ledger.listTransactions(book.id),
             ledger.listCashMovements(book.id),
-            ledger.getMenuSalesReport(book.id),
-            ledger.getIngredientReconciliation(book.id),
           ]);
           setTransactions(txs.map(mapTransaction).reverse());
-          setCashMovements(
-            movements
-              .map((m) => ({
-                id: m.id,
-                dailyBookId: m.dailyBookId,
-                type: m.type,
-                source: m.source,
-                category: m.category,
-                amount: m.amount,
-                notes: m.notes,
-                createdByUserId: m.createdByUserId,
-                createdByName: m.createdByName,
-                createdAt: new Date(m.createdAtMs).toISOString(),
-              }))
-              .reverse()
+          setCashMovements(movements.map(mapCashMovement).reverse());
+          setMenuSalesReport(menuSalesReportFromTransactions(txs));
+          // `currentBookRec` sudah ada di tangan — tidak perlu listDailyBooks() lagi.
+          setIngredientRecon(
+            ingredientReconciliationFromBook(currentBookRec, txs).rows
           );
-          setMenuSalesReport(salesReport);
-          setIngredientRecon(recon.rows);
         }
 
         if (currentUser?.role === 'owner') {
-          const [users, logs] = await Promise.all([
-            ledger.listAppUsers(),
-            ledger.listAuditLogs(),
-          ]);
+          const users = await ledger.listAppUsers();
           setUsersList(
             users.map((u) => ({
               id: u.id,
@@ -861,19 +897,6 @@ export default function WarungMakEnotPage() {
               isActive: u.isActive,
             }))
           );
-          setAuditLogs(
-            logs.map((l) => ({
-              id: l.id,
-              actorUserId: l.actorUserId,
-              actorName: l.actorName,
-              action: l.action,
-              entityType: l.entityType,
-              entityId: l.entityId,
-              beforeData: l.beforeData,
-              afterData: l.afterData,
-              createdAt: new Date(l.createdAtMs).toISOString(),
-            }))
-          );
         }
 
         if (cats.length) {
@@ -882,11 +905,12 @@ export default function WarungMakEnotPage() {
         if (applyDefaultTabForRole && currentUser) {
           setActiveTab(currentUser.role === 'owner' ? 'owner' : 'pos');
         }
+        setLastSyncedAt(Date.now());
       } catch (err) {
         console.error('Gagal memuat data warung:', err);
       }
     },
-    [mapTransaction]
+    [mapCashMovement, mapTransaction]
   );
 
   useEffect(() => {
@@ -996,10 +1020,19 @@ export default function WarungMakEnotPage() {
           .filter((b) => b.status === 'menunggu_konfirmasi')
           .map(toDailyBook)
       );
+      // Setiap perubahan dokumen buku harian berarti ada nota/kas baru atau
+      // shift berganti. Tandai riwayat lintas buku perlu disegarkan (murah),
+      // tapi JANGAN muat ulang di sini: itu ±400 read di setiap perangkat
+      // setiap ada penjualan — penyebab utama kuota habis.
+      historyDirtyRef.current = true;
+      // Muat ulang layar hanya bila status shift berubah (buka/tutup/tolak),
+      // sebab checkout hanya mengubah angka rekap, bukan status.
+      const nextSignature = bookStatusSignature(books);
+      if (!booksNeedRefetch(bookStatusRef.current, nextSignature)) return;
+      bookStatusRef.current = nextSignature;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchWarungState();
-        void refreshAllTransactions();
       }, 800);
     }, (err) => {
       // Koneksi realtime terputus (mis. jaringan). Data tetap bisa dimuat
@@ -1011,12 +1044,101 @@ export default function WarungMakEnotPage() {
       unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toDailyBook, refreshAllTransactions]);
+  }, [toDailyBook]);
 
-  // Muat semua transaksi (lintas buku) untuk filter hari/bulan/tahun.
+  // Muat riwayat transaksi lintas buku hanya setelah login, dan hanya saat
+  // data itu benar-benar ditampilkan (tab Transaksi / dashboard Owner).
+  // Sebelumnya effect ini berjalan juga di layar PIN: ±390 read sia-sia
+  // setiap halaman dibuka.
   useEffect(() => {
+    if (!user) {
+      setAllTransactions([]);
+      setAllCashMovements([]);
+      historyDirtyRef.current = false;
+      return;
+    }
     void refreshAllTransactions();
-  }, [refreshAllTransactions]);
+  }, [user, refreshAllTransactions]);
+
+  // Riwayat lintas buku hanya disegarkan saat layar yang menampilkannya
+  // dibuka DAN ada perubahan dari perangkat lain. Dengan begini, checkout di
+  // tablet kasir tidak lagi memicu ±400 read di setiap perangkat yang terbuka.
+  useEffect(() => {
+    if (!user) return;
+    if (activeTab !== 'owner' && activeTab !== 'today_tx') return;
+    if (!historyDirtyRef.current) return;
+    historyDirtyRef.current = false;
+    void refreshAllTransactions();
+  }, [user, activeTab, refreshAllTransactions]);
+
+  // Audit jejak hanya dibutuhkan di tab Transaksi (Owner). Dimuat saat tab
+  // itu dibuka, bukan di setiap login/aksi kasir.
+  const loadAuditLogs = useCallback(async () => {
+    try {
+      const logs = await ledger.listAuditLogs();
+      setAuditLogs(
+        logs.map((l) => ({
+          id: l.id,
+          actorUserId: l.actorUserId,
+          actorName: l.actorName,
+          action: l.action,
+          entityType: l.entityType,
+          entityId: l.entityId,
+          beforeData: l.beforeData,
+          afterData: l.afterData,
+          createdAt: new Date(l.createdAtMs).toISOString(),
+        }))
+      );
+    } catch (err) {
+      console.error('Gagal memuat audit log:', err);
+    }
+  }, []);
+
+  /**
+   * Segarkan data atas permintaan pengguna (tombol "Segarkan").
+   * Dashboard & riwayat sengaja tidak lagi realtime agar kuota Firestore tidak
+   * habis oleh pembacaan berulang; tombol ini yang menggantikannya — biaya
+   * baca hanya keluar saat benar-benar ditekan.
+   */
+  const handleManualRefresh = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      // Semua yang ditampilkan sudah terbaru: tidak ada sisa yang perlu dimuat.
+      historyDirtyRef.current = false;
+      setLastSyncedAt(Date.now());
+      if (activeTab === 'today_tx' && user?.role === 'owner') {
+        void loadAuditLogs();
+      }
+    } catch (err) {
+      console.error('Gagal menyegarkan data:', err);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [
+    isRefreshing,
+    fetchWarungState,
+    refreshAllTransactions,
+    activeTab,
+    user?.role,
+    loadAuditLogs,
+  ]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'owner' || activeTab !== 'today_tx') return;
+    void loadAuditLogs();
+  }, [user, activeTab, loadAuditLogs]);
+
+  // "Terakhir dimuat 14.32 WIB" — pengingat bahwa layar tidak lagi realtime.
+  const lastSyncedLabel = useMemo(() => {
+    if (!lastSyncedAt) return null;
+    return new Date(lastSyncedAt).toLocaleTimeString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }, [lastSyncedAt]);
 
   // Angka hari berjalan (WIB) GABUNGAN semua shift — untuk kartu dashboard owner.
   const todayCombined = useMemo(() => {
@@ -1238,6 +1360,9 @@ export default function WarungMakEnotPage() {
     setPinInput('');
     setLastReceipt(null);
     setReceiptTx(null);
+    // Audit log hanya untuk Owner; jangan biarkan tersisa di memori setelah
+    // layar terkunci (dimuat ulang saat tab Transaksi dibuka lagi).
+    setAuditLogs([]);
     setAuthBanner(reason);
     setAuthError(null);
     await ledger.logoutClientSession();
@@ -1558,7 +1683,10 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Transaksi ${transaction.invoiceNumber} berhasil disimpan! Kembalian: ${formatRupiah(transaction.changeAmount)}`,
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      // Sisipkan langsung ke riwayat di layar: tidak perlu membaca ulang
+      // ribuan nota dari server setiap kali ada penjualan.
+      applyTransactionToHistory(transaction);
+      await fetchWarungState();
       // Popup sukses: tampilkan struk berisi item yang dipesan + metode bayar
       openReceipt(receiptRecord);
     } catch (err) {
@@ -1578,7 +1706,7 @@ export default function WarungMakEnotPage() {
     setCashFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
-      await ledger.recordCashMovement(user, {
+      const movement = await ledger.recordCashMovement(user, {
         bookId: currentBook.id,
         type: movementType,
         source: movementSource,
@@ -1592,7 +1720,8 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'Catatan kas berhasil disimpan dan memperbarui saldo laci.',
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      applyCashMovementToHistory(movement);
+      await fetchWarungState();
     } catch (err) {
       setCashFeedback({
         type: 'error',
@@ -1652,7 +1781,7 @@ export default function WarungMakEnotPage() {
         text: `Pengajuan tutup shift ${currentBook.bookDate} terkirim. Shift terkunci — menunggu konfirmasi Owner.`,
       });
       setActualIngredientsInput({});
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       closeBookDialogRef.current?.close();
       setClosingFeedback({
@@ -1675,7 +1804,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Shift ${currentBook.shiftLabel} (${currentBook.bookDate}) resmi ditutup oleh Owner. Siap membuka shift berikutnya.`,
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setClosingFeedback({
         type: 'error',
@@ -1702,7 +1831,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'Pengajuan ditolak. Shift kembali aktif untuk kasir.',
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setClosingFeedback({
         type: 'error',
@@ -1746,7 +1875,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Buku harian tanggal ${newBookDate} berhasil dibuka.`,
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setClosingFeedback({
         type: 'error',
@@ -1769,7 +1898,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'Kunci buku harian berhasil dibuka kembali oleh Owner.',
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setClosingFeedback({
         type: 'error',
@@ -1820,7 +1949,9 @@ export default function WarungMakEnotPage() {
       const resolvedImage = resolveMenuImage(imagePayload, menuFormName);
 
       if (editingMenuId) {
-        const all = await ledger.listMenuItems();
+        // Pakai katalog dari cache (1 read), bukan mengunduh ulang 137 menu
+        // berikut foto base64-nya hanya untuk satu perubahan.
+        const all = (await ledger.loadCatalog()).menuItems;
         const existing = all.find((m) => m.id === editingMenuId);
         if (!existing) throw new Error('Item menu tidak ditemukan.');
         await ledger.saveMenuItem(user, {
@@ -1851,7 +1982,7 @@ export default function WarungMakEnotPage() {
         });
       }
       resetMenuForm();
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setMenuFeedback({
         type: 'error',
@@ -1880,7 +2011,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: `Kategori "${name}" berhasil ditambahkan.`,
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setMenuFeedback({
         type: 'error',
@@ -1893,14 +2024,14 @@ export default function WarungMakEnotPage() {
     setMenuFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
-      const all = await ledger.listMenuItems();
+      const all = (await ledger.loadCatalog()).menuItems;
       const existing = all.find((m) => m.id === item.id);
       if (!existing) throw new Error('Item menu tidak ditemukan.');
       await ledger.saveMenuItem(user, {
         ...existing,
         isActive: !item.isActive,
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setMenuFeedback({
         type: 'error',
@@ -2050,7 +2181,7 @@ export default function WarungMakEnotPage() {
         type: 'success',
         text: 'QRIS standar Warung Mak Enot berhasil disimpan dan siap ditampilkan di layar Kasir.',
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
@@ -2126,7 +2257,7 @@ export default function WarungMakEnotPage() {
         });
       }
       resetUserForm();
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
@@ -2143,7 +2274,7 @@ export default function WarungMakEnotPage() {
       const existing = users.find((x) => x.id === u.id);
       if (!existing) throw new Error('Pengguna tidak ditemukan.');
       await ledger.saveAppUser(user, { ...existing, isActive: !u.isActive });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setSettingsFeedback({
         type: 'error',
@@ -2161,15 +2292,27 @@ export default function WarungMakEnotPage() {
     setOwnerFeedback(null);
     try {
       if (!user) throw new Error('Sesi berakhir. Masukkan PIN lagi.');
-      await ledger.cancelTransaction(user, cancelTargetTx.id, cancelReasonInput);
+      const reason = cancelReasonInput.trim();
+      await ledger.cancelTransaction(user, cancelTargetTx.id, reason);
       cancelTxDialogRef.current?.close();
+      // Perbarui riwayat di layar dari nota yang sudah dibuka Owner, bukan
+      // membaca ulang seluruh riwayat dari server.
+      setAllTransactions((prev) =>
+        upsertById(prev, {
+          ...cancelTargetTx,
+          status: 'cancelled',
+          cancelledAt: new Date().toISOString(),
+          cancelledByUserId: user.userId,
+          cancelReason: reason,
+        })
+      );
       setCancelTargetTx(null);
       setCancelReasonInput('');
       setOwnerFeedback({
         type: 'success',
         text: `Transaksi ${cancelTargetTx.invoiceNumber} telah dibatalkan dan dicatat ke AuditLog.`,
       });
-      await Promise.all([fetchWarungState(), refreshAllTransactions()]);
+      await fetchWarungState();
     } catch (err) {
       setOwnerFeedback({
         type: 'error',
@@ -3399,11 +3542,27 @@ export default function WarungMakEnotPage() {
                   <p className="text-xs text-[#475569]">
                     Catatan nota pesanan pelanggan berdasarkan filter hari, bulan, dan tahun
                   </p>
+                  <p className="text-[11px] font-bold text-[#475569]">
+                    {isRefreshing
+                      ? 'Sedang memuat data terbaru…'
+                      : lastSyncedLabel
+                        ? `Terakhir dimuat ${lastSyncedLabel} WIB — tekan Segarkan untuk data terbaru.`
+                        : 'Tekan Segarkan untuk memuat data terbaru.'}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="tabular-nums rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#2563EB]">
                     {filteredTransactions.filter((t) => t.status === 'paid').length} Transaksi Lunas
                   </span>
+                  <button
+                    type="button"
+                    onClick={handleManualRefresh}
+                    disabled={isRefreshing}
+                    className="touch-target rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-extrabold text-[#0F172A] disabled:opacity-50"
+                    title="Muat ulang data terbaru dari server"
+                  >
+                    {isRefreshing ? '⏳ Memuat…' : '🔄 Segarkan'}
+                  </button>
                   {user.role === 'owner' && (
                     <button
                       type="button"
@@ -5260,6 +5419,28 @@ export default function WarungMakEnotPage() {
                   {ownerFeedback.text}
                 </div>
               )}
+
+              {/* Dashboard tidak realtime (hemat kuota Firestore): angka
+                  diperbarui saat halaman dimuat, saat shift berganti, atau
+                  saat tombol ini ditekan. */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2">
+                <p className="text-[11px] font-bold text-[#475569]">
+                  {isRefreshing
+                    ? 'Sedang memuat data terbaru…'
+                    : lastSyncedLabel
+                      ? `Terakhir dimuat ${lastSyncedLabel} WIB`
+                      : 'Data dimuat saat halaman dibuka'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleManualRefresh}
+                  disabled={isRefreshing}
+                  className="touch-target rounded-xl bg-[#0F172A] px-3 py-1.5 text-xs font-extrabold text-white disabled:opacity-50"
+                  title="Muat ulang angka dashboard terbaru dari server"
+                >
+                  {isRefreshing ? '⏳ Memuat…' : '🔄 Segarkan Angka'}
+                </button>
+              </div>
 
               {/* ===== Kartu A: HARI INI (semua shift) ===== */}
               <section className="rounded-2xl border-2 border-[#2563EB] bg-blue-50/40 p-4">

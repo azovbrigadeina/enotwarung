@@ -20,6 +20,12 @@ import {
 } from 'firebase/firestore';
 import { getFs } from './firebase-client';
 import {
+  readCatalogCache,
+  writeCatalogCache,
+  type AsyncKeyValueStore,
+  type CatalogSnapshot,
+} from './catalog-cache';
+import {
   calculateCartTotals,
   calculateDailyBookReconciliation,
   calculatePaymentChange,
@@ -36,8 +42,7 @@ import type {
   IngredientQty,
   RecipeEntry,
 } from '@/domain/ingredient-math';
-import { computeIngredientUsage, mergeIngredientCounts, mergeIngredientQty, usageFromPaidTransactions, calculateIngredientReconciliation } from '@/domain/ingredient-math';
-import type { IngredientReconRow } from '@/domain/ingredient-math';
+import { computeIngredientUsage, mergeIngredientCounts, mergeIngredientQty } from '@/domain/ingredient-math';
 
 export type { RecipeEntry } from '@/domain/ingredient-math';
 export type { IngredientQty } from '@/domain/ingredient-math';
@@ -504,6 +509,157 @@ export async function saveAppUser(
   await setDoc(doc(getFs(), 'users', user.id), withSes(user));
 }
 
+// ---------- Cache katalog (hemat read & egress) ----------
+//
+// Katalog (137 menu + foto base64 ±3,9 MB) tidak boleh diunduh ulang setiap
+// login/checkout. Versi katalog disimpan di `system_meta/catalog_version`;
+// satu read kecil itu cukup untuk memutuskan apakah cache perangkat masih sah.
+
+const IDB_NAME = 'warung_cache_v1';
+const IDB_STORE = 'kv';
+
+let catalogStore: AsyncKeyValueStore | null = null;
+let catalogMemo: CatalogSnapshot | null = null;
+
+function openIdb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+          req.result.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Penyimpanan cache perangkat. IndexedDB dipakai karena katalog (>3 MB foto)
+ * melewati kuota localStorage. Bila tidak tersedia (SSR/prerender, mode
+ * privat), pakai penyimpanan kosong: aplikasi tetap benar, hanya lebih boros.
+ */
+function getCatalogStore(): AsyncKeyValueStore {
+  if (catalogStore) return catalogStore;
+  if (typeof indexedDB === 'undefined') {
+    catalogStore = {
+      async get() {
+        return undefined;
+      },
+      async set() {},
+    };
+    return catalogStore;
+  }
+  const dbPromise = openIdb();
+  catalogStore = {
+    async get(key) {
+      const db = await dbPromise;
+      if (!db) return undefined;
+      return new Promise((resolve) => {
+        try {
+          const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(undefined);
+        } catch {
+          resolve(undefined);
+        }
+      });
+    },
+    async set(key, value) {
+      const db = await dbPromise;
+      if (!db) return;
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(value, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    },
+  };
+  return catalogStore;
+}
+
+/** Versi katalog di Firestore (1 read). 0 bila dokumen belum pernah dibuat. */
+export async function getCatalogVersion(): Promise<number> {
+  const snap = await getDoc(doc(getFs(), 'system_meta', 'catalog_version'));
+  if (!snap.exists()) return 0;
+  const value = snap.data().version;
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Tandai katalog berubah supaya semua perangkat mengunduh ulang.
+ * Dipanggil dari setiap penulisan katalog (menu, kategori, bahan, pengaturan).
+ */
+async function bumpCatalogVersion(): Promise<void> {
+  clearCatalogMemo();
+  try {
+    await setDoc(
+      doc(getFs(), 'system_meta', 'catalog_version'),
+      withSes({ version: Date.now() })
+    );
+  } catch {
+    // Gagal menandai bukan alasan menggagalkan penyimpanan data owner;
+    // cache tetap akan kedaluwarsa lewat CATALOG_MAX_AGE_MS.
+  }
+}
+
+export interface CatalogData {
+  menuItems: MenuItemRecord[];
+  categories: CategoryRecord[];
+  ingredients: IngredientRecord[];
+  storeSettings: StoreSettingsRecord | null;
+}
+
+/**
+ * Katalog siap pakai: memori → cache perangkat → Firestore.
+ * Biaya normal 1 read (dokumen versi) saat cache masih sah.
+ */
+export async function loadCatalog(): Promise<CatalogData> {
+  const version = await getCatalogVersion();
+  if (catalogMemo && catalogMemo.version === version) return catalogMemo;
+
+  const store = getCatalogStore();
+  const cached = await readCatalogCache(store, version, Date.now());
+  if (cached) {
+    catalogMemo = cached;
+    return cached;
+  }
+
+  const [menuItems, categories, ingredients, storeSettings] = await Promise.all([
+    listMenuItems(),
+    listCategories(),
+    listIngredients(),
+    getStoreSettings(),
+  ]);
+  const snapshot: CatalogSnapshot = {
+    version,
+    savedAtMs: Date.now(),
+    menuItems,
+    categories,
+    ingredients,
+    storeSettings,
+  };
+  await writeCatalogCache(store, snapshot);
+  catalogMemo = snapshot;
+  return snapshot;
+}
+
+/** Buang memo katalog di perangkat ini (dipakai setelah owner mengedit). */
+function clearCatalogMemo(): void {
+  catalogMemo = null;
+}
+
 // ---------- Katalog ----------
 
 export async function listCategories(): Promise<CategoryRecord[]> {
@@ -520,6 +676,7 @@ export async function saveCategory(
   assertOwner(actor);
   await ensureSession();
   await setDoc(doc(getFs(), 'categories', category.id), withSes(category));
+  await bumpCatalogVersion();
 }
 
 export async function listMenuItems(): Promise<MenuItemRecord[]> {
@@ -540,6 +697,7 @@ export async function saveMenuItem(
   }
   await ensureSession();
   await setDoc(doc(getFs(), 'menu_items', item.id), withSes(item));
+  await bumpCatalogVersion();
 }
 
 export async function listIngredients(): Promise<IngredientRecord[]> {
@@ -562,6 +720,7 @@ export async function saveIngredient(
     doc(getFs(), 'ingredients', ingredient.id),
     withSes({ ...ingredient, name: ingredient.name.trim() })
   );
+  await bumpCatalogVersion();
 }
 
 export async function saveMenuRecipe(
@@ -590,6 +749,7 @@ export async function saveMenuRecipe(
     }
   }
   await updateDoc(menuRef, withSes({ recipe }));
+  await bumpCatalogVersion();
   await writeAuditLog(
     actor,
     'SAVE_MENU_RECIPE',
@@ -787,11 +947,9 @@ export async function recordTransaction(
     throw new ClientLedgerError('Belum ada item. Pilih menu untuk mulai transaksi.');
   }
 
-  const [books, menu, cats] = await Promise.all([
-    listDailyBooks(),
-    listMenuItems(),
-    listCategories(),
-  ]);
+  const [books, catalog] = await Promise.all([listDailyBooks(), loadCatalog()]);
+  const menu = catalog.menuItems;
+  const cats = catalog.categories;
   const book = books.find((b) => b.id === input.bookId);
   if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
   if (book.status !== 'open') {
@@ -1302,24 +1460,13 @@ export async function listTransactions(bookId: string): Promise<TransactionRecor
   return hydrateTransactions(txRecords);
 }
 
-export async function getIngredientReconciliation(bookId: string): Promise<{
-  rows: IngredientReconRow[];
-  opening: IngredientQty[];
-  used: IngredientQty[];
-  actual: IngredientQty[];
-}> {
-  const books = await listDailyBooks();
-  const book = books.find((b) => b.id === bookId);
-  if (!book) throw new ClientLedgerError('Buku harian tidak ditemukan.');
-  const txs = await listTransactions(bookId);
-  const used = usageFromPaidTransactions(txs);
-  const rows = calculateIngredientReconciliation({
-    opening: book.openingIngredients ?? [],
-    used,
-    actual: book.actualClosingIngredients ?? [],
-  });
-  return { rows, opening: book.openingIngredients ?? [], used, actual: book.actualClosingIngredients ?? [] };
-}
+// CATATAN: rekap penjualan per menu & rekap bahan baku TIDAK lagi punya
+// pembungkus `getMenuSalesReport(bookId)` / `getIngredientReconciliation(bookId)`
+// di sini. Keduanya dulu memanggil `listTransactions(bookId)` sendiri-sendiri,
+// sehingga satu layar mengunduh daftar nota yang sama 3x (dan daftar shift 2x).
+// Sekarang pemanggil mengambil `listTransactions()` SEKALI lalu mengolahnya
+// dengan fungsi murni di `src/lib/book-summary.ts`. Jangan tambahkan kembali
+// pembungkus yang membaca Firestore sendiri.
 
 export async function listAllTransactions(): Promise<TransactionRecord[]> {
   // Batasi 3000 transaksi terbaru: cukup untuk rekap & laporan operasional,
@@ -1333,31 +1480,6 @@ export async function listAllTransactions(): Promise<TransactionRecord[]> {
   );
   const txRecords = txSnap.docs.map((d) => d.data() as TransactionRecord);
   return hydrateTransactions(txRecords);
-}
-
-export async function getMenuSalesReport(
-  bookId: string
-): Promise<Array<{ menuItemId: string; itemName: string; categoryName: string; quantitySold: number; totalRevenue: number }>> {
-  const paidTx = (await listTransactions(bookId)).filter((t) => t.status === 'paid');
-  const map = new Map<string, { menuItemId: string; itemName: string; categoryName: string; quantitySold: number; totalRevenue: number }>();
-  for (const tx of paidTx) {
-    for (const item of tx.items) {
-      const existing = map.get(item.menuItemId);
-      if (existing) {
-        existing.quantitySold += item.quantity;
-        existing.totalRevenue += item.lineTotal;
-      } else {
-        map.set(item.menuItemId, {
-          menuItemId: item.menuItemId,
-          itemName: item.itemNameSnapshot,
-          categoryName: item.categoryNameSnapshot,
-          quantitySold: item.quantity,
-          totalRevenue: item.lineTotal,
-        });
-      }
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => b.totalRevenue - a.totalRevenue);
 }
 
 // ---------- Store settings & audit ----------
@@ -1390,6 +1512,7 @@ export async function saveStoreSettings(
     updatedByUserId: actor.userId,
   };
   await setDoc(doc(getFs(), 'store_settings', 'default'), withSes(next));
+  await bumpCatalogVersion();
   // Gambar QRIS (data URI besar) tidak ikut diaudit — cukup indikator berubah.
   await writeAuditLog(
     actor,
